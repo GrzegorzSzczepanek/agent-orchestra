@@ -85,3 +85,10 @@ def test_worker_pool_and_difficulty(tmp_path, monkeypatch):
     cfg3 = Config(agents={"cmd": a, "vibe": b}, roles={"implementer": "cmd"})
     cfg3.reload_overrides(tmp_path)
     assert cfg3.worker_pool == ("cmd", "vibe")
+
+
+def test_default_config_found_outside_repo(tmp_path, monkeypatch):
+    from orchestra.config import load_config
+
+    monkeypatch.chdir(tmp_path)
+    assert load_config("agents.toml", repo=tmp_path).agents

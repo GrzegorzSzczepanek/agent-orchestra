@@ -48,7 +48,7 @@ def _add_command(sub, name: str, summary: str, description: str, *examples: str)
 
 
 def _add_config(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--config", default="agents.toml", help="path to agents.toml (default: ./agents.toml)")
+    p.add_argument("--config", default="agents.toml", help="path to agents.toml (default: ./agents.toml, else the bundled one)")
 
 
 def _add_repo(p: argparse.ArgumentParser) -> None:
