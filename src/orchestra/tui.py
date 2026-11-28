@@ -16,12 +16,12 @@ from rich.syntax import Syntax
 from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, DataTable, DirectoryTree, Footer, Header, Input, Label, RichLog, Select, Static, TextArea
 
-from .config import ROLE_NAMES, Config, save_overrides
+from .config import ROLE_NAMES, Config, describe_pool, save_overrides
 from .controller import AgentSpec, Controller, orchestra_mcp_server
 from .progress import RunView, TaskView, build_runs
 from .render import render_events, status_of
@@ -310,6 +310,7 @@ class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str], list[str]] |
     #roles-box Button { margin-top: 1; width: 100%; }
     #roles-box Checkbox { margin: 0; }
     .worker-row { height: auto; }
+    #pool-preview { height: auto; color: $text-muted; }
     """
     LABEL = {"planner": "planner (writes the plan)", "reviewer": "reviewer (judges the diff)", "implementer": "implementer (worker)"}
 
@@ -321,16 +322,17 @@ class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str], list[str]] |
         return [(f"{n}{'' if a.is_available() else '  (not in PATH)'}", n) for n, a in self.cfg.agents.items()]
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="roles-box"):
+        with VerticalScroll(id="roles-box"):
             yield Label("Who plays each role (an agent missing from PATH is replaced)")
             for role in ROLE_NAMES:
                 yield Label(self.LABEL[role])
                 yield Select(self._options(), value=self.cfg.role_name(role), allow_blank=False, id=f"role-{role}")
-            yield Label("Parallel workers (checked agents run tasks; easy->first, medium->second, hard->planner)")
+            yield Label("Parallel workers (checked agents run tasks)")
             pool = set(self.cfg.worker_pool) or {self.cfg.role_name("implementer")}
             for n, a in self.cfg.agents.items():
                 if a.headless:
                     yield Checkbox(f"{n} [{a.tier}]", value=n in pool, id=f"worker-{n}", classes="worker-row")
+            yield Static("", id="pool-preview", markup=False)
             yield Label("Model of the selected agent (empty: default)")
             first = self.cfg.role_name("implementer")
             yield Select(self._options(), value=first if first in self.cfg.agents else next(iter(self.cfg.agents)),
@@ -339,6 +341,25 @@ class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str], list[str]] |
                         placeholder="model, e.g. deepseek/deepseek-v4.1-flash", id="model-value")
             yield Button("Save", id="roles-ok", variant="success")
             yield Button("Cancel", id="roles-cancel")
+
+    def on_mount(self) -> None:
+        self._refresh_preview()
+
+    def _refresh_preview(self) -> None:
+        checked = [str(c.id).removeprefix("worker-") for c in self.query(Checkbox) if c.value]
+        pool = [n for n in checked if self.cfg.available(n)]
+        planner = str(self.query_one("#role-planner", Select).value)
+        implementer = str(self.query_one("#role-implementer", Select).value)
+        self.query_one("#pool-preview", Static).update(describe_pool(pool, planner, implementer))
+
+    @on(Checkbox.Changed)
+    def _worker_toggled(self, event: Checkbox.Changed) -> None:
+        self._refresh_preview()
+
+    @on(Select.Changed, "#role-planner")
+    @on(Select.Changed, "#role-implementer")
+    def _role_changed(self, event: Select.Changed) -> None:
+        self._refresh_preview()
 
     @on(Select.Changed, "#model-agent")
     def model_agent_changed(self, event: Select.Changed) -> None:
