@@ -28,7 +28,8 @@ from .store import EventStore
 from .worktree import view_diff
 
 HIDDEN_PREFIXES = ("worker:", "role:", "task:")  # task rows are drawn from the run, not from agent names in the log
-RUN_KINDS = ("run_start", "task_start", "task_attempt", "task_end", "run_end")
+RUN_KINDS = ("run_start", "task_start", "task_attempt", "task_end", "run_end",
+             "plan_submit", "plan_load", "plan_ok", "plan_goal", "plan_start")
 TASK_KINDS = ("task_start", "task_attempt", "task_end", "hint_applied")
 ROW_LABEL = {"scheduler": "▶ task run", "inbox": "✉ messages"}
 TASK_STATUS = {"pending": "○ pending", "running": "● working", "done": "✓ done", "failed": "✗ failed",
@@ -877,6 +878,9 @@ class OrchestraApp(App[None]):
     def _plan_chosen(self, choice: tuple[str, str] | None) -> None:
         if choice is None:
             return
+        mode, text = choice
+        self.store.add_event("scheduler", "plan_submit", {"mode": mode, "text": text[:200]})
+        self.notify(f"Plan: {mode} -> {text[:80]}", timeout=8)
         job = asyncio.ensure_future(self._plan_job(*choice))
         self._jobs.add(job)
         job.add_done_callback(self._jobs.discard)
@@ -892,16 +896,21 @@ class OrchestraApp(App[None]):
             if mode == "file":
                 path = Path(text).expanduser()
                 path = path if path.is_absolute() else self.repo / path
+                self.store.add_event("scheduler", "plan_load", {"file": str(path)})
                 plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+                self.store.add_event("scheduler", "plan_ok", {"tasks": len(plan.tasks), "goal": plan.goal[:200]})
             else:
                 planner = self.config.role_name("planner")
                 self.notify(f"Planning with {planner}, this may take up to a minute...")
+                self.store.add_event("scheduler", "plan_goal", {"planner": planner, "goal": text[:200]})
                 ask = headless_ask(self.config, "planner", self.repo, store=self.store)
                 plan = await make_plan(text, ask, repo_files=await repo_files(self.repo))
         except (OSError, ValueError, PlanError, RuntimeError, KeyError) as exc:
+            self.store.add_event("scheduler", "error", {"error": f"Planning failed: {exc}"})
             self.notify(f"Planning failed: {exc}", severity="error", timeout=15)
             return
-        self.notify(f"Plan: {len(plan.tasks)} tasks, starting workers")
+        self.store.add_event("scheduler", "plan_start", {"tasks": len(plan.tasks), "goal": plan.goal[:200]})
+        self.notify(f"Plan ready: {len(plan.tasks)} tasks, starting workers...", timeout=10)
         opts = RunOptions(parallel=2, escalate=False)  # failures stay visible, no silent escalation to the expensive model
         try:
             report = await Scheduler(self.config, self.repo, self.store, opts).run(plan)

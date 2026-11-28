@@ -59,6 +59,16 @@ def fmt_event(ev: Event, compact: bool = False) -> Text | None:
     p, clock = ev.payload, time.strftime("%H:%M:%S", time.localtime(ev.ts))
     tok = f" {ev.tokens_in}/{ev.tokens_out} tok" if ev.tokens_in or ev.tokens_out else ""
     match ev.kind:
+        case "plan_submit":
+            return Text(f"{clock} 📋 plan submitted ({p.get('mode')}): {p.get('text', '')[:80]}", style="bold magenta")
+        case "plan_load":
+            return Text(f"{clock} 📂 loading plan file: {p.get('file', '')}", style="magenta")
+        case "plan_ok":
+            return Text(f"{clock} ✓ plan loaded: {p.get('tasks')} tasks — {p.get('goal', '')[:80]}", style="bold green")
+        case "plan_goal":
+            return Text(f"{clock} 🎯 planner {p.get('planner', '')} is splitting: {p.get('goal', '')[:80]}", style="bold magenta")
+        case "plan_start":
+            return Text(f"{clock} ▶ plan starting: {p.get('tasks')} tasks — {p.get('goal', '')[:80]}", style="bold cyan")
         case "run_start":
             return Text(f"{clock} ▶ run {p.get('run_id')}: {p.get('tasks')} tasks, parallel {p.get('parallel')}",
                         style="bold cyan")
