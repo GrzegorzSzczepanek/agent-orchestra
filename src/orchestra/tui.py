@@ -18,7 +18,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Select, Static, TextArea
+from textual.widgets import Button, DataTable, DirectoryTree, Footer, Header, Input, Label, RichLog, Select, Static, TextArea
 
 from .config import ROLE_NAMES, Config, save_overrides
 from .controller import AgentSpec, Controller, orchestra_mcp_server
@@ -344,6 +344,45 @@ class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str]] | None]):
         self.dismiss(None)
 
 
+class PlanFilePicker(ModalScreen[str | None]):
+    """File browser for the plan JSON: DirectoryTree filtered to *.json, returns the chosen path."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    DEFAULT_CSS = """
+    PlanFilePicker { align: center middle; }
+    #picker-box { width: 80; height: 24; border: thick $primary; background: $surface; padding: 1 2; }
+    #picker-tree { height: 1fr; }
+    """
+
+    def __init__(self, start: Path):
+        super().__init__()
+        self.start = start
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="picker-box"):
+            yield Label("Select a plan .json file (Enter to choose, Esc to cancel)")
+            yield DirectoryTree(self.start, id="picker-tree")
+
+    def on_mount(self) -> None:
+        tree = self.query_one("#picker-tree", DirectoryTree)
+        tree.show_files = True
+        tree.show_dirs = True
+        try:
+            tree.path = self.start
+        except Exception:
+            pass
+
+    @on(DirectoryTree.FileSelected, "#picker-tree")
+    def file_selected(self, event: DirectoryTree.FileSelected) -> None:
+        if event.path.suffix == ".json":
+            self.dismiss(str(event.path))
+        else:
+            self.notify("Choose a .json file", severity="warning")
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class PlanScreen(ModalScreen[tuple[str, str] | None]):
     """Your own work split: a goal for the planner or a ready JSON plan file (no Claude Code style client)."""
 
@@ -352,11 +391,15 @@ class PlanScreen(ModalScreen[tuple[str, str] | None]):
     PlanScreen { align: center middle; }
     #plan-box { width: 76; height: auto; border: thick $success; background: $surface; padding: 1 2; }
     #plan-box Button { margin-top: 1; width: 100%; }
+    #plan-file-row { height: auto; }
+    #plan-file { width: 1fr; }
+    #plan-browse { width: auto; min-width: 10; margin-top: 1; }
     """
 
-    def __init__(self, planner: str, default_file: str):
+    def __init__(self, planner: str, default_file: str, repo: Path | None = None):
         super().__init__()
         self.planner, self.default_file = planner, default_file
+        self.repo = repo or Path(".")
 
     def compose(self) -> ComposeResult:
         with Vertical(id="plan-box"):
@@ -364,9 +407,19 @@ class PlanScreen(ModalScreen[tuple[str, str] | None]):
             yield PromptArea(placeholder="e.g. add e-mail validation with tests", id="plan-goal")
             yield Button("Plan and run", id="plan-goal-ok", variant="success")
             yield Label("Or your own split: a JSON plan file (template: init-plan)")
-            yield Input(value=self.default_file, placeholder="path to plan.json", id="plan-file")
+            with Horizontal(id="plan-file-row"):
+                yield Input(value=self.default_file, placeholder="path to plan.json", id="plan-file")
+                yield Button("📁 Browse", id="plan-browse")
             yield Button("Run plan from file", id="plan-file-ok", variant="primary")
             yield Button("Cancel", id="plan-cancel")
+
+    @on(Button.Pressed, "#plan-browse")
+    def browse(self) -> None:
+        self.app.push_screen(PlanFilePicker(self.repo), callback=self._file_picked)
+
+    def _file_picked(self, path: str | None) -> None:
+        if path:
+            self.query_one("#plan-file", Input).value = path
 
     @on(Button.Pressed, "#plan-goal-ok")
     def goal_ok(self) -> None:
@@ -808,7 +861,7 @@ class OrchestraApp(App[None]):
             self.notify("Plan needs agents.toml and a repo (run without --demo)", severity="warning")
             return
         default = next((p for p in (".orchestra/plan.json", "plan.json") if (self.repo / p).is_file()), "")
-        self.push_screen(PlanScreen(self.config.role_name("planner"), default), callback=self._plan_chosen)
+        self.push_screen(PlanScreen(self.config.role_name("planner"), default, repo=self.repo), callback=self._plan_chosen)
 
     def _plan_chosen(self, choice: tuple[str, str] | None) -> None:
         if choice is None:
