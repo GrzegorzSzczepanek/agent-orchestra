@@ -165,6 +165,7 @@ async def test_failure_after_escalation_blocks_dependents_but_not_independent(en
     rep = await run_plan(plan, CFG, repo, store, RunOptions(max_failures=2), executor=ex)
     assert rep.outcomes["bad"].status == "failed" and len(rep.outcomes["bad"].attempts) == 3
     assert rep.outcomes["child"].status == "blocked"
+    assert "bad (failed:" in rep.outcomes["child"].error  # the root cause is named, not just "dependency failed"
     assert rep.outcomes["ok"].status == "done"
     assert not rep.ok
     assert "child" not in {c[0] for c in ex.calls}

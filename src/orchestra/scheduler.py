@@ -420,9 +420,10 @@ class Scheduler:
             for tid in ts.get_ready():
                 bad = [d for d in tasks[tid].depends_on if outcomes[d].status != "done"]
                 if bad:
-                    outcomes[tid] = TaskOutcome(tid, "blocked", error=f"dependency failed: {', '.join(bad)}")
+                    why = "; ".join(f"{d} ({outcomes[d].status}: {(outcomes[d].error or '-')[:80]})" for d in bad)
+                    outcomes[tid] = TaskOutcome(tid, "blocked", error=f"dependency failed: {why}")
                     self._log("task_end", {"task_id": tid, "status": "blocked", "attempts": 0, "escalated": False,
-                                           "tokens": 0})
+                                           "tokens": 0, "error": outcomes[tid].error})
                     ts.done(tid)
                 else:
                     running[asyncio.create_task(guarded(tasks[tid]))] = tid
