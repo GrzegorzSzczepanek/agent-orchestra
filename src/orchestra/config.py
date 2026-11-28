@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -173,6 +174,17 @@ class Config:
             model = self.model_overrides.get(name)
             # a model chosen by the user wins over the environment variable and default_model
             self.agents[name] = replace(base, default_model=model, model_env="") if model else base
+
+
+def describe_pool(pool: Sequence[str], planner: str, implementer: str = "") -> str:
+    """Describe the pool the way worker_for_difficulty picks it: easy -> first, medium -> second, hard -> planner."""
+    workers = list(pool) or [implementer]
+    easy = workers[0]
+    medium = workers[1] if len(workers) > 1 else workers[0]
+    text = f"easy: {easy} | medium: {medium} | hard: {planner}"
+    if len(workers) > 2:
+        text += " | no tasks: " + ", ".join(workers[2:])
+    return text
 
 
 def overrides_path(repo: str | Path) -> Path:
