@@ -169,6 +169,10 @@ async def test_failure_after_escalation_blocks_dependents_but_not_independent(en
     assert rep.outcomes["ok"].status == "done"
     assert not rep.ok
     assert "child" not in {c[0] for c in ex.calls}
+    ends = {e.payload["task_id"]: e.payload for e in store.events(limit=1000) if e.kind == "task_end"}
+    assert ends["bad"]["error"].startswith("tests_failed")  # the reason reaches the event log (TUI, watch)
+    starts = [e.payload for e in store.events(limit=1000) if e.kind == "attempt_start" and e.payload["task_id"] == "bad"]
+    assert [s["worker"] for s in starts] == ["cheap", "cheap", "strong"]  # which worker/model runs each attempt
 
 
 async def test_hard_task_goes_straight_to_strong(env):

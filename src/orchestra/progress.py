@@ -18,6 +18,8 @@ class TaskView:
     error: str = ""  # first error message when failed/blocked
     attempts: int = 0
     worker: str = ""
+    model: str = ""  # model of the current/last attempt
+    attempt_started: float = 0.0  # when the current attempt began (for elapsed time)
     last_attempt: str = ""  # status of the worker's last attempt (ok, tests_failed, ...)
     escalated: bool = False
     tokens_in: int = 0
@@ -48,7 +50,7 @@ def build_runs(events: list[Event]) -> dict[str, RunView]:
     for ev in events:
         p = ev.payload
         rid = p.get("run_id")
-        if not rid or ev.kind not in ("run_start", "task_start", "task_attempt", "task_end", "run_end"):
+        if not rid or ev.kind not in ("run_start", "task_start", "attempt_start", "task_attempt", "task_end", "run_end"):
             continue
         run = runs.setdefault(rid, RunView(rid))
         match ev.kind:
@@ -62,6 +64,10 @@ def build_runs(events: list[Event]) -> dict[str, RunView]:
             case "task_start":
                 t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
                 t.status, t.started = "running", ev.ts
+            case "attempt_start":
+                t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
+                t.worker, t.model, t.attempt_started = p.get("worker", ""), p.get("model", ""), ev.ts
+                t.escalated = t.escalated or bool(p.get("escalated"))
             case "task_attempt":
                 t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
                 t.attempts = max(t.attempts, int(p.get("attempt", 0)))

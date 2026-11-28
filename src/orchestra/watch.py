@@ -74,6 +74,10 @@ def fmt_event(ev: Event, compact: bool = False) -> Text | None:
                         style="bold cyan")
         case "task_start":
             return Text(f"{clock}   ● {p.get('task_id')} start ({p.get('difficulty')})", style="yellow")
+        case "attempt_start":
+            who = f"{p.get('worker')}/{str(p.get('model', '')).split('/')[-1]}" if p.get("model") else p.get("worker")
+            return Text(f"{clock}     ↳ {p.get('task_id')} attempt {p.get('attempt')}: {who}"
+                        + (" (escalated)" if p.get("escalated") else ""), style="dim")
         case "task_attempt" if compact:
             ok = p.get("status") == "ok"
             esc = ", escalation" if p.get("escalated") else ""
@@ -188,7 +192,7 @@ class WatchApp(App[None]):
         if not new:
             return
         self._last_id = new[-1].id
-        self._events += [e for e in new if e.kind in ("run_start", "task_start", "task_attempt", "task_end", "run_end")]
+        self._events += [e for e in new if e.kind in ("run_start", "task_start", "attempt_start", "task_attempt", "task_end", "run_end")]
         for ev in new:
             line = fmt_event(ev)
             if line is not None:

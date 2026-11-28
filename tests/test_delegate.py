@@ -126,3 +126,12 @@ async def test_mcp_messages(git_repo: Path):
         mid = (await client.call_tool("post_message", {"from_agent": "p", "to_agent": "i", "body": "hi"})).data
         inbox = (await client.call_tool("read_inbox", {"agent": "i"})).data
         assert mid == 1 and inbox[0]["body"] == "hi" and inbox[0]["from_agent"] == "p"
+
+
+async def test_stalled_worker_is_killed_and_reported(git_repo: Path):
+    """A worker that prints nothing is killed by the idle watchdog long before the hard timeout."""
+    from orchestra.config import AgentConfig
+
+    slow = AgentConfig(name="slow", headless=(sys.executable, "-c", "import time; time.sleep(60)", "{task}"))
+    res = await delegate(cfg(slow=slow), git_repo, "x", worker="slow", timeout_s=120, idle_timeout_s=1.5)
+    assert res.status == "timeout" and "stalled" in res.error

@@ -47,6 +47,7 @@ class RunOptions:
     worker: str = ""  # override for the implementer role
     model: str = ""
     timeout_s: float = 900
+    idle_timeout_s: float = 180  # a worker that prints nothing this long is killed and the task retried (0 disables)
     red_check: bool = True  # test_cmd must fail before the worker's changes (PlanTask.expect_red=false disables it for a task)
     integration_test_cmd: str = ""  # full tests after each merge; on failure the merge is reverted; empty disables
 
@@ -187,7 +188,8 @@ class Scheduler:
     async def _default_executor(self, task: PlanTask, prompt: str, worker: str, base: str) -> DelegateResult:
         return await delegate(self.config, self.repo, prompt, test_cmd=task.test_cmd, worker=worker,
                               model=self.opt.model if worker == self._worker() else "", base=base,
-                              timeout_s=self.opt.timeout_s, keep_worktree=True, cwd=task.cwd,
+                              timeout_s=self.opt.timeout_s, idle_timeout_s=self.opt.idle_timeout_s or None,
+                              keep_worktree=True, cwd=task.cwd,
                               on_line=self._step_logger(task, worker),
                               red_check=self.opt.red_check and task.expect_red)
 
@@ -252,10 +254,15 @@ class Scheduler:
                           self._integ.path)
             except GitError as exc:
                 try:
+                    conflicted = (await git(["diff", "--name-only", "--diff-filter=U"], self._integ.path)).split()
+                except GitError:
+                    conflicted = []
+                try:
                     await git(["merge", "--abort"], self._integ.path)
                 except GitError:
                     pass
-                return "merge_conflict", f"merge conflict: {exc}"
+                files = f" in: {', '.join(conflicted[:8])}" if conflicted else ""
+                return "merge_conflict", f"merge conflict{files} (tracked build files such as __pycache__ often cause this): {exc}"[:600]
             if self.opt.integration_test_cmd.strip():
                 bad = await self._integration_check()
                 self._log("integration_check", {"task_id": task.id, "ok": not bad, "output": bad[-800:]})
@@ -311,6 +318,11 @@ class Scheduler:
                 feedback = (feedback + "\n" if feedback else "") + "Instruction from the user (follow it):\n" + hint
                 self._log("hint_applied", {"task_id": task.id, "text": hint[:300]})
             self._attempt_no[task.id] = len(out.attempts) + 1
+            agent_cfg = self.config.agents.get(worker)
+            model = (self.opt.model if worker == self._worker() and self.opt.model else
+                     (agent_cfg.resolve_model() if agent_cfg is not None else ""))
+            self._log("attempt_start", {"task_id": task.id, "attempt": self._attempt_no[task.id], "worker": worker,
+                                        "model": model, "escalated": escalated})
             res = await executor(task, build_prompt(task, feedback, prev_diff, escalated), worker, self._integ.branch)
             last = res
             tok_in, tok_out = int(res.usage.get("tokens_in", 0)), int(res.usage.get("tokens_out", 0))
@@ -378,7 +390,7 @@ class Scheduler:
 
         await self._cleanup(last)  # on success the task branch is already merged into the integration branch
         self._log("task_end", {"task_id": task.id, "status": out.status, "attempts": len(out.attempts),
-                               "escalated": out.escalated, "tokens": out.tokens})
+                               "escalated": out.escalated, "tokens": out.tokens, "error": out.error[:400]})
         return out
 
     # --- whole plan ---

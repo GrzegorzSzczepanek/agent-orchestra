@@ -32,10 +32,17 @@ def safe_env(passthrough: Iterable[str] = ()) -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k in allowed or k.startswith("LC_")}
 
 
+class IdleTimeout(asyncio.TimeoutError):
+    """The process printed nothing for `idle_timeout` seconds (a stalled worker) and was killed."""
+
+
 async def run(argv: list[str], cwd: str | Path, timeout: float | None = 60,
               on_line: Callable[[str], None] | None = None,
-              env: Mapping[str, str] | None = None) -> tuple[int, str, str]:
+              env: Mapping[str, str] | None = None,
+              idle_timeout: float | None = None) -> tuple[int, str, str]:
     """Run a process. on_line receives successive stdout lines live (for example worker NDJSON).
+
+    idle_timeout: kill the process when it prints no stdout line for that many seconds (raises IdleTimeout).
 
     env=None inherits the whole environment (git); for workers and tests pass safe_env().
     """
@@ -45,10 +52,15 @@ async def run(argv: list[str], cwd: str | Path, timeout: float | None = 60,
         env=None if env is None else dict(env),
     )
 
+    loop = asyncio.get_running_loop()
+    last_output = loop.time()
+
     async def read_stdout() -> str:
+        nonlocal last_output
         assert proc.stdout is not None
         chunks: list[str] = []
         async for raw in proc.stdout:
+            last_output = loop.time()
             line = raw.decode(errors="replace")
             chunks.append(line)
             if on_line is not None:
@@ -67,8 +79,31 @@ async def run(argv: list[str], cwd: str | Path, timeout: float | None = 60,
         await proc.wait()
         return out, err
 
+    async def watchdog() -> None:
+        assert idle_timeout is not None
+        while True:
+            await asyncio.sleep(min(1.0, idle_timeout / 4))
+            if loop.time() - last_output > idle_timeout:
+                raise IdleTimeout(f"no output for {idle_timeout:g}s")
+
+    guard = asyncio.ensure_future(watchdog()) if idle_timeout else None
     try:
-        out, err = await asyncio.wait_for(collect(), timeout)
+        main = asyncio.ensure_future(collect())
+        waiters = {main} | ({guard} if guard else set())
+        try:
+            await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError:
+            main.cancel()
+            raise
+        if main.done():
+            out, err = main.result()
+        elif guard is not None and guard.done():
+            main.cancel()
+            guard.result()  # raises IdleTimeout
+            raise AssertionError("unreachable")
+        else:
+            main.cancel()
+            raise asyncio.TimeoutError
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
@@ -76,6 +111,9 @@ async def run(argv: list[str], cwd: str | Path, timeout: float | None = 60,
     except asyncio.CancelledError:  # cancelling a run also kills the worker process
         proc.kill()
         raise
+    finally:
+        if guard is not None:
+            guard.cancel()
     return proc.returncode or 0, out, err
 
 

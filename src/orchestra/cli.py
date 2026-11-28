@@ -108,6 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
     workers.add_argument("--parallel", type=int, default=2, help="tasks at once, 1 to 3 (default: 2)")
     workers.add_argument("--timeout", type=float, default=900,
                          help="time limit of one worker in seconds (default: 900)")
+    workers.add_argument("--idle-timeout", type=float, default=180,
+                         help="kill a worker that prints nothing for this many seconds and retry, 0 disables (default: 180)")
     gates = r.add_argument_group("quality gates")
     gates.add_argument("--rounds", type=int, default=0, help="review rounds after green tests, 0 to 2 (default: 0)")
     gates.add_argument("--integration-test", default="", metavar="CMD",
@@ -227,6 +229,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     opts = RunOptions(parallel=args.parallel, max_failures=args.max_failures, escalate=not args.no_escalate,
                       token_budget=args.token_budget, cost_budget_usd=args.cost_budget,
                       discussion_rounds=args.rounds, worker=args.worker, model=args.model, timeout_s=args.timeout,
+                      idle_timeout_s=args.idle_timeout,
                       integration_test_cmd=args.integration_test, red_check=not args.no_red_check)
     reviewer = (make_reviewer(headless_ask(cfg, "reviewer", repo, store=store))
                 if opts.discussion_rounds else None)

@@ -90,6 +90,7 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         model: str = "",
         token_budget: int = 400_000,
         timeout_s: float = 900,
+        idle_timeout_s: float = 180,
         review_rounds: int = 0,
         integration_test_cmd: str = "",
         red_check: bool = True,
@@ -123,7 +124,8 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         if problems := preflight(plan, default_repo):
             return {"error": "config_error", "message": "preflight failed, run not started", "problems": problems}
         opts = RunOptions(parallel=parallel, escalate=False, worker=worker, model=model,
-                          token_budget=token_budget, timeout_s=timeout_s, discussion_rounds=review_rounds,
+                          token_budget=token_budget, timeout_s=timeout_s, idle_timeout_s=idle_timeout_s,
+                          discussion_rounds=review_rounds,
                           integration_test_cmd=integration_test_cmd, red_check=red_check)
         reviewer = (make_reviewer(headless_ask(cfg, "reviewer", default_repo, store=store))
                     if opts.discussion_rounds else None)

@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,18 +23,19 @@ from textual.widgets import Button, Checkbox, DataTable, DirectoryTree, Footer, 
 
 from .config import ROLE_NAMES, Config, save_overrides
 from .controller import AgentSpec, Controller, orchestra_mcp_server
-from .progress import RunView, build_runs
+from .progress import RunView, TaskView, build_runs
 from .render import render_events, status_of
 from .store import EventStore
 from .worktree import view_diff
 
 HIDDEN_PREFIXES = ("worker:", "role:", "task:")  # task rows are drawn from the run, not from agent names in the log
-RUN_KINDS = ("run_start", "task_start", "task_attempt", "task_end", "run_end",
+RUN_KINDS = ("run_start", "task_start", "attempt_start", "task_attempt", "task_end", "run_end",
              "plan_submit", "plan_load", "plan_ok", "plan_goal", "plan_start")
-TASK_KINDS = ("task_start", "task_attempt", "task_end", "hint_applied")
+TASK_KINDS = ("task_start", "attempt_start", "task_attempt", "task_end", "hint_applied")
 ROW_LABEL = {"scheduler": "▶ task run", "inbox": "✉ messages"}
 TASK_STATUS = {"pending": "○ pending", "running": "● working", "done": "✓ done", "failed": "✗ failed",
                "blocked": "⊘ blocked", "skipped": "– skipped", "over_budget": "$ budget"}
+IDLE_WARN_S = 45  # a running worker silent this long gets a warning in the table (the watchdog kills it later)
 MAX_RELAY = 10  # this many agent->agent messages in a row are relayed before waiting for a human
 # Key bindings show in the footer, so labels are short and also fit a narrow (tmux) pane.
 BUTTONS = (("b-new", "＋ Agent"), ("b-plan", "▶ Plan"), ("b-msg", "✉ Msg"), ("b-hint", "✎ Hint"),
@@ -48,6 +50,11 @@ def _short_path(path: str, limit: int = 30) -> str:
     if "/worktrees/" in p:
         return "wt:" + p.rsplit("/worktrees/", 1)[1]
     return "…/" + p.rsplit("/", 1)[-1] if len(p) > limit else p
+
+
+def _fmt_secs(s: float) -> str:
+    s = max(0, int(s))
+    return f"{s // 60}:{s % 60:02d}"
 
 
 def _short_text(text: str, limit: int = 50) -> str:
@@ -468,7 +475,7 @@ class OrchestraApp(App[None]):
     #toolbar { height: 3; }
     #toolbar Button { margin-right: 0; min-width: 0; padding: 0 1; }
     #rolebar { height: 1; color: $text-muted; padding: 0 1; }
-    #side { width: 50%; min-width: 44; max-width: 72; border-right: solid $primary; }
+    #side { width: 62%; min-width: 44; max-width: 104; border-right: solid $primary; }
     #main { width: 1fr; }
     #log, #diff { height: 1fr; }
     #diff { display: none; border-top: solid $secondary; }
@@ -532,18 +539,22 @@ class OrchestraApp(App[None]):
         self._prompt = self.query_one("#prompt", PromptArea)
         self._rolebar = self.query_one("#rolebar", Static)
         self._jobs: set[asyncio.Task] = set()
+        self._task_last: dict[str, float] = {}  # task row -> time of the worker's last step (stall detection)
+        self._tasks_view: dict[str, TaskView] = {}
         # Tab goes from the table straight to the prompt (scroll logs with the mouse, use buttons or F keys)
         self._log.can_focus = False
         self._diff.can_focus = False
         for b in self.query("#toolbar Button"):
             b.can_focus = False
         table = self._table
-        for key, label in (("agent", "agent / task"), ("status", "status"), ("tin", "in"), ("tout", "out"),
+        for key, label in (("agent", "agent / task"), ("status", "status"), ("model", "model"), ("time", "time"),
+                           ("tin", "in"), ("tout", "out"),
                            ("cost", "$"), ("where", "where"), ("goal", "goal / prompt")):
             table.add_column(label, key=key)
         msgs = self.store.messages(0, limit=1_000_000)
         self._msg_last = msgs[-1].id if msgs else 0  # old messages are not replayed to agents
         self.set_interval(self.poll_s, self.poll)
+        self.set_interval(1.0, self._tick_tasks)  # elapsed time and idle warning tick every second
         self.set_interval(2.0, self.refresh_roles)  # `orchestra roles` or another process may have changed the roles
         self.refresh_roles()
         if self.controller is not None:
@@ -594,7 +605,9 @@ class OrchestraApp(App[None]):
                     continue
                 if ev.agent not in self._status:
                     self._status[ev.agent] = ""
-                    table.add_row(ROW_LABEL.get(ev.agent, ev.agent), "", "0", "0", "0.00", "", "", key=ev.agent)
+                    table.add_row(ROW_LABEL.get(ev.agent, ev.agent), "", "", "", "0", "0", "0.00", "", "", key=ev.agent)
+                if ev.kind == "worker_step" and ev.agent.startswith("task:"):
+                    self._task_last[ev.agent] = ev.ts
                 self._status[ev.agent] = status_of(ev.kind, self._status[ev.agent])
                 # track where the agent works and what it is doing right now
                 if ev.kind == "session_start" and ev.payload.get("cwd"):
@@ -641,17 +654,44 @@ class OrchestraApp(App[None]):
             key, status = f"task:{t.id}", TASK_STATUS.get(t.status, t.status)
             if key not in self._status:
                 self._status[key] = t.status
-                table.add_row(f"   ▸ {t.id}", status, str(t.tokens_in), str(t.tokens_out), "-", "", "", key=key)
+                table.add_row(f"   ▸ {t.id}", status, "", "", str(t.tokens_in), str(t.tokens_out), "-", "", "", key=key)
             else:
                 table.update_cell(key, "status", status + (f" ({t.attempts})" if t.attempts else ""), update_width=True)
                 table.update_cell(key, "tin", str(t.tokens_in), update_width=True)
                 table.update_cell(key, "tout", str(t.tokens_out), update_width=True)
+            self._tasks_view[key] = t
         done = sum(t.status == "done" for t in run.tasks.values())
         failed = [t for t in run.tasks.values() if t.status == "failed"]
         title = f"run {run.run_id}: {done}/{len(run.tasks)} done" + (" (finished)" if run.finished else "")
         if run.finished and failed:
             title += f" — first error: {failed[0].id}: {(failed[0].error or '')[:60]}"
         self.sub_title = title
+        self._tick_tasks()
+
+    def _tick_tasks(self) -> None:
+        """Model, elapsed time and idle warning of every task row (updates once a second, also while nothing happens)."""
+        if not hasattr(self, "_tasks_view"):
+            return
+        now, stalled, running = time.time(), 0, 0
+        for key, t in self._tasks_view.items():
+            if key not in self._status:
+                continue
+            model = (f"{t.worker}/{t.model.split('/')[-1]}" if t.model else t.worker)
+            self._table.update_cell(key, "model", ("⬆ " if t.escalated else "") + model, update_width=True)
+            if t.status == "running":
+                running += 1
+                start = t.attempt_started or t.started
+                last = max(self._task_last.get(key, 0.0), start)
+                idle = now - last
+                label = f"{_fmt_secs(now - start)}"
+                if idle >= IDLE_WARN_S:
+                    stalled += 1
+                    label += f" ⚠ idle {_fmt_secs(idle)}"
+                self._table.update_cell(key, "time", label, update_width=True)
+            elif t.ended and t.started:
+                self._table.update_cell(key, "time", _fmt_secs(t.ended - t.started), update_width=True)
+        base = self.sub_title.split("  ·  ")[0]
+        self.sub_title = base + (f"  ·  {running} running" if running else "") + (f", {stalled} idle ⚠" if stalled else "")
 
     def select_agent(self, name: str) -> None:
         self.selected = name

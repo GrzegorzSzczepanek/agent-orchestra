@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 from .commandcode import HeadlessResult, mask_secrets, parse_headless_output, status_for_exit_code
 from .config import Config, ModelRequired
-from .worktree import Worktree, create_worktree, diff, remove_byproducts, remove_worktree, run, safe_env
+from .worktree import IdleTimeout, Worktree, create_worktree, diff, remove_byproducts, remove_worktree, run, safe_env
 
 
 @dataclass
@@ -84,6 +84,7 @@ async def delegate(
     model: str = "",
     base: str = "HEAD",
     timeout_s: float = 900,
+    idle_timeout_s: float | None = None,
     keep_worktree: bool = True,
     fake_files: dict[str, str] | None = None,
     cwd: str = "",
@@ -140,9 +141,12 @@ async def delegate(
                 return res
             try:
                 code, out, err = await run(argv, workdir, timeout=timeout_s, on_line=on_line,
-                                           env=safe_env(agent.env_passthrough))
+                                           env=safe_env(agent.env_passthrough), idle_timeout=idle_timeout_s)
             except FileNotFoundError:
                 res.status, res.error = "worker_not_found", f"Missing binary: {argv[0]}"
+                return res
+            except IdleTimeout:
+                res.status, res.error = "timeout", f"Worker stalled: no output for {idle_timeout_s:g}s, killed"
                 return res
             except asyncio.TimeoutError:
                 res.status, res.error = "timeout", f"Worker exceeded {timeout_s}s"
