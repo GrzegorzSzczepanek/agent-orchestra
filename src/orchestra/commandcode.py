@@ -6,7 +6,9 @@ Format verified on `cmd` 1.93.2 and in the docs (commandcode.ai/docs/headless):
 - Result line: subtype (success | error | max_turns), usage, durationMs, finalText are always present;
   sessionId, stopReason are optional; error only when subtype=error.
 - usage has keys inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens.
-The parser also understands `claude -p --output-format json` output (fields `result`, `total_cost_usd`).
+The parser also understands `claude -p --output-format json` output (fields `result`, `total_cost_usd`)
+and `vibe --output streaming` (one JSON object per line: type message|reasoning|effect, generationStatus,
+sessionId; the last assistant message is the result).
 """
 
 from __future__ import annotations
@@ -78,7 +80,7 @@ def normalize_usage(raw: Mapping[str, Any] | None) -> dict[str, int]:
     return {
         "tokens_in": pick("inputTokens", "input_tokens", "prompt_tokens"),
         "tokens_out": pick("outputTokens", "output_tokens", "completion_tokens"),
-        "cache_read": pick("cacheReadTokens", "cache_read_input_tokens"),
+        "cache_read": pick("cacheReadTokens", "cache_read_input_tokens", "cached_input_tokens"),
         "cache_write": pick("cacheWriteTokens", "cache_creation_input_tokens"),
     }
 
@@ -145,7 +147,31 @@ def parse_headless_output(stdout: str) -> HeadlessResult:
             cost = obj.get("total_cost_usd", obj.get("costUsd", 0.0))
             res.cost_usd = float(cost) if isinstance(cost, (int, float)) else 0.0
             # a later result line overwrites the previous one: the last wins
+        elif kind == "message":
+            # vibe `--output streaming`: the last assistant message is the result; user messages are noise
+            if obj.get("role") == "assistant":
+                content = obj.get("content")
+                parts = [c.get("text", "") for c in content
+                         if isinstance(c, dict) and c.get("type") == "text"] if isinstance(content, list) else []
+                res.found_result = True
+                res.final_text = " ".join(p for p in parts if p).strip()
+                res.session_id = str(obj.get("sessionId") or "")
     return res
+
+
+def parse_vibe_export(text: str) -> tuple[dict[str, int], float]:
+    """Normalized usage and cost from vibe's `--output-dir` export.json; ({}, 0.0) when broken."""
+    try:
+        obj = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return {}, 0.0
+    if not isinstance(obj, dict):
+        return {}, 0.0
+    usage = obj.get("usage")
+    if not isinstance(usage, dict):
+        return {}, 0.0
+    cost = obj.get("cost_usd", 0.0)
+    return normalize_usage(usage), float(cost) if isinstance(cost, (int, float)) else 0.0
 
 
 # --- model list ---------------------------------------------------------------------------
@@ -227,10 +253,11 @@ def _short(value: Any, limit: int = 160) -> str:
 
 
 def summarize_frame(line: str) -> tuple[str, str] | None:
-    """Short summary of an NDJSON frame from `cmd -p` for live preview: (kind, text) or None for noise.
+    """Short summary of an NDJSON line for live preview: (kind, text) or None for noise.
 
+    Understands `cmd -p` event frames (tool_queued, tool_completed, message_end, thinking_end)
+    and `vibe --output streaming` entries (message | reasoning | effect, only when completed).
     Kinds: tool (tool call), result (tool result), text (reply), think (reasoning).
-    Frames known from cmd 1.93.2: tool_queued, tool_completed, message_end, thinking_end.
     """
     line = line.strip()
     if not line.startswith("{"):
@@ -239,22 +266,44 @@ def summarize_frame(line: str) -> tuple[str, str] | None:
         frame = json.loads(line)
     except json.JSONDecodeError:
         return None
-    ev = frame.get("event") if frame.get("type") == "event" else None
-    if not isinstance(ev, dict):
+    if not isinstance(frame, dict):
         return None
-    t = ev.get("type")
-    if t == "tool_queued":
-        inp = ev.get("input") or {}
-        detail = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("path") or inp
-        return "tool", f"{ev.get('toolName', '?')}: {_short(detail)}"
-    if t == "tool_completed":
-        res = ev.get("result")
-        text = " ".join(str(r.get("text", "")) for r in res if isinstance(r, dict)) if isinstance(res, list) else res
-        return "result", _short(text or "(no result)")
-    if t == "message_end":
-        parts = [c.get("text", "") for c in ev.get("content", []) if isinstance(c, dict) and c.get("type") == "text"]
+    if frame.get("type") == "event":
+        ev = frame.get("event")
+        if not isinstance(ev, dict):
+            return None
+        t = ev.get("type")
+        if t == "tool_queued":
+            inp = ev.get("input") or {}
+            detail = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("path") or inp
+            return "tool", f"{ev.get('toolName', '?')}: {_short(detail)}"
+        if t == "tool_completed":
+            res = ev.get("result")
+            text = " ".join(str(r.get("text", "")) for r in res if isinstance(r, dict)) if isinstance(res, list) else res
+            return "result", _short(text or "(no result)")
+        if t == "message_end":
+            parts = [c.get("text", "") for c in ev.get("content", []) if isinstance(c, dict) and c.get("type") == "text"]
+            text = " ".join(p for p in parts if p).strip()
+            return ("text", _short(text, 300)) if text else None
+        if t == "thinking_end":
+            return "think", _short(ev.get("text", ""), 200)
+        return None
+    # vibe `--output streaming` entry: only completed generations are worth showing
+    if frame.get("generationStatus") != "completed":
+        return None
+    t = frame.get("type")
+    if t == "reasoning":
+        return "think", _short(frame.get("text", ""), 200)
+    if t == "effect":
+        detail = frame.get("detail")
+        display = detail.get("display") if isinstance(detail, dict) else None
+        message = display.get("message", "") if isinstance(display, dict) else ""
+        kind = detail.get("kind", "?") if isinstance(detail, dict) else "?"
+        return "tool", _short(f"{kind}: {message}")
+    if t == "message" and frame.get("role") == "assistant":
+        content = frame.get("content")
+        parts = [c.get("text", "") for c in content
+                 if isinstance(c, dict) and c.get("type") == "text"] if isinstance(content, list) else []
         text = " ".join(p for p in parts if p).strip()
         return ("text", _short(text, 300)) if text else None
-    if t == "thinking_end":
-        return "think", _short(ev.get("text", ""), 200)
     return None

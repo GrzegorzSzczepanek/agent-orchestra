@@ -45,7 +45,7 @@ def test_commandcode_requires_model_with_clear_message(monkeypatch):
     argv = cfg.agents["vibe"].headless_argv("do X", model="mistral-large-4")
     assert argv[:3] == ["vibe", "-p", "do X"]
     assert argv[argv.index("--model") + 1] == "mistral-large-4"
-    assert "--auto-approve" in argv and "--output" in argv and "json" in argv
+    assert "--auto-approve" in argv and argv[argv.index("--output") + 1] == "streaming"
     # default model from agents.toml when no model is passed
     argv = cfg.agents["vibe"].headless_argv("t")
     assert argv[argv.index("--model") + 1] == "mistral-large-4"
