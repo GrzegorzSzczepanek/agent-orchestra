@@ -322,7 +322,8 @@ class Scheduler:
             model = (self.opt.model if worker == self._worker() and self.opt.model else
                      (agent_cfg.resolve_model() if agent_cfg is not None else ""))
             self._log("attempt_start", {"task_id": task.id, "attempt": self._attempt_no[task.id], "worker": worker,
-                                        "model": model, "escalated": escalated})
+                                        "model": model, "escalated": escalated,
+                                        "streams": bool(agent_cfg and agent_cfg.streams_output)})
             res = await executor(task, build_prompt(task, feedback, prev_diff, escalated), worker, self._integ.branch)
             last = res
             tok_in, tok_out = int(res.usage.get("tokens_in", 0)), int(res.usage.get("tokens_out", 0))

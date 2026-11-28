@@ -30,6 +30,9 @@ class AgentConfig:
     # Price per 1M tokens in USD, used to estimate the cost of agents that do not report it (for example cmd). 0 means unknown.
     price_in_per_mtok: float = 0.0
     price_out_per_mtok: float = 0.0
+    # True when headless mode prints progress while working. Only then can silence mean "stalled" (idle watchdog);
+    # agents that print one result at the end are limited by the hard timeout alone.
+    streams_output: bool = False
 
     def binary(self) -> str:
         """First element of the headless command (or ACP when that is absent): the binary that must be on PATH."""
@@ -254,6 +257,7 @@ def load_config(path: str | Path = "agents.toml", repo: str | Path | None = None
             env_passthrough=tuple(raw.get("env_passthrough", ())),
             price_in_per_mtok=float(raw.get("price_in_per_mtok", 0.0)),
             price_out_per_mtok=float(raw.get("price_out_per_mtok", 0.0)),
+            streams_output=bool(raw.get("streams_output", False)),
         )
         for name, raw in data.get("agents", {}).items()
     }

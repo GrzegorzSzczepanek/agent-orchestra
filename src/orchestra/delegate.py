@@ -141,7 +141,8 @@ async def delegate(
                 return res
             try:
                 code, out, err = await run(argv, workdir, timeout=timeout_s, on_line=on_line,
-                                           env=safe_env(agent.env_passthrough), idle_timeout=idle_timeout_s)
+                                           env=safe_env(agent.env_passthrough),
+                                           idle_timeout=idle_timeout_s if agent.streams_output else None)
             except FileNotFoundError:
                 res.status, res.error = "worker_not_found", f"Missing binary: {argv[0]}"
                 return res

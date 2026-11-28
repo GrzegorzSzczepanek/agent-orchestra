@@ -20,6 +20,7 @@ class TaskView:
     worker: str = ""
     model: str = ""  # model of the current/last attempt
     attempt_started: float = 0.0  # when the current attempt began (for elapsed time)
+    streams: bool = False  # the worker prints progress, so silence is worth a warning
     last_attempt: str = ""  # status of the worker's last attempt (ok, tests_failed, ...)
     escalated: bool = False
     tokens_in: int = 0
@@ -68,6 +69,7 @@ def build_runs(events: list[Event]) -> dict[str, RunView]:
                 t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
                 t.worker, t.model, t.attempt_started = p.get("worker", ""), p.get("model", ""), ev.ts
                 t.escalated = t.escalated or bool(p.get("escalated"))
+                t.streams = bool(p.get("streams"))
             case "task_attempt":
                 t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
                 t.attempts = max(t.attempts, int(p.get("attempt", 0)))

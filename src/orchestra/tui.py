@@ -737,7 +737,7 @@ class OrchestraApp(App[None]):
                 last = max(self._task_last.get(key, 0.0), start)
                 idle = now - last
                 label = f"{_fmt_secs(now - start)}"
-                if idle >= IDLE_WARN_S:
+                if t.streams and idle >= IDLE_WARN_S:
                     stalled += 1
                     label += f" ⚠ idle {_fmt_secs(idle)}"
                 self._table.update_cell(key, "time", label, update_width=True)

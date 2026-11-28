@@ -303,7 +303,8 @@ async def test_task_rows_show_model_and_idle_warning(store: EventStore):
         "plan": [{"id": "a", "difficulty": "easy", "depends_on": [], "description": "d"}]})
     store.add_event("scheduler", "task_start", {"run_id": "r1", "task_id": "a", "difficulty": "easy"})
     store.add_event("scheduler", "attempt_start", {"run_id": "r1", "task_id": "a", "attempt": 1,
-                                                   "worker": "commandcode", "model": "deepseek/deepseek-v4.1-flash"})
+                                                   "worker": "commandcode", "model": "deepseek/deepseek-v4.1-flash",
+                                                   "streams": True})
     app = OrchestraApp(store, Controller(store, []), poll_s=0.05)
     async with app.run_test(size=(140, 36)) as pilot:
         await wait_for(pilot, lambda: "task:a" in app._status)

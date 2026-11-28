@@ -115,7 +115,7 @@ Wszystko jest widoczne od razu, a każda akcja ma przycisk i F-klawisz (skróty 
 
 Pola promptu, wiadomości, wskazówki i celu przyjmują wklejone bloki w wielu liniach: Enter wysyła, Ctrl+J dodaje linię.
 
-Każdy wiersz zadania pokazuje też **model**, który je robi (`worker/model`, `⬆` po eskalacji), oraz **czas** bieżącej próby. Worker, który milczy 45 s, dostaje znak `⚠ idle`, a taki, który milczy przez `--idle-timeout` sekund (domyślnie 180, `idle_timeout_s` w `run_plan`, 0 wyłącza), jest zabijany, a zadanie ponawiane lub eskalowane, zamiast blokować slot do twardego timeoutu.
+Każdy wiersz zadania pokazuje też **model**, który je robi (`worker/model`, `⬆` po eskalacji), oraz **czas** bieżącej próby. Dla workerów, które wypisują postęp (`streams_output = true` w `agents.toml`, domyślnie tylko Command Code; `vibe` i `claude` piszą dopiero na końcu i obowiązuje je tylko twardy timeout), taki, który milczy 45 s, dostaje znak `⚠ idle`, a taki, który milczy przez `--idle-timeout` sekund (domyślnie 180, `idle_timeout_s` w `run_plan`, 0 wyłącza), jest zabijany, a zadanie ponawiane lub eskalowane, zamiast blokować slot do twardego timeoutu.
 
 Domyślnie tabela i log runu pokazują tylko bieżący run oraz agentów, którzy teraz działają; **F10** przywraca starsze runy i agentów.
 

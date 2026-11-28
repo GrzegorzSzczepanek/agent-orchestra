@@ -132,6 +132,16 @@ async def test_stalled_worker_is_killed_and_reported(git_repo: Path):
     """A worker that prints nothing is killed by the idle watchdog long before the hard timeout."""
     from orchestra.config import AgentConfig
 
-    slow = AgentConfig(name="slow", headless=(sys.executable, "-c", "import time; time.sleep(60)", "{task}"))
+    slow = AgentConfig(name="slow", headless=(sys.executable, "-c", "import time; time.sleep(60)", "{task}"),
+                       streams_output=True)
     res = await delegate(cfg(slow=slow), git_repo, "x", worker="slow", timeout_s=120, idle_timeout_s=1.5)
     assert res.status == "timeout" and "stalled" in res.error
+
+
+async def test_agent_without_streaming_is_not_killed_for_silence(git_repo: Path):
+    """`vibe --output json` and `claude -p` print only at the end: silence is normal for them."""
+    from orchestra.config import AgentConfig
+
+    quiet = AgentConfig(name="quiet", headless=(sys.executable, "-c", "import time; time.sleep(3)", "{task}"))
+    res = await delegate(cfg(quiet=quiet), git_repo, "x", worker="quiet", timeout_s=60, idle_timeout_s=1)
+    assert res.status == "ok", res.error
