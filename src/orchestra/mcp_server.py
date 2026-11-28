@@ -12,7 +12,7 @@ from fastmcp import FastMCP
 from .config import Config, load_config
 from .delegate import _missing_test_binary, delegate as run_delegate
 from .ledger import budget_state
-from .plan import Plan, PlanTask
+from .plan import Plan, PlanTask, preflight
 from .agents_io import headless_ask, make_reviewer
 from .progress import build_runs
 from .scheduler import RunOptions, RunReport, Scheduler
@@ -120,6 +120,8 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
                 return {"error": "config_error", "message": f"integration_test_cmd: command not found {missing!r}"}
         cfg.reload_overrides(default_repo)  # roles and models chosen in the TUI
         plan = Plan(goal=goal, tasks=tasks)
+        if problems := preflight(plan, default_repo):
+            return {"error": "config_error", "message": "preflight failed, run not started", "problems": problems}
         opts = RunOptions(parallel=parallel, escalate=False, worker=worker, model=model,
                           token_budget=token_budget, timeout_s=timeout_s, discussion_rounds=review_rounds,
                           integration_test_cmd=integration_test_cmd, red_check=red_check)

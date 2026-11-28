@@ -913,6 +913,13 @@ class OrchestraApp(App[None]):
             self.store.add_event("scheduler", "error", {"error": f"Planning failed: {exc}"})
             self.notify(f"Planning failed: {exc}", severity="error", timeout=15)
             return
+        from .plan import preflight
+
+        problems = preflight(plan, self.repo)
+        if problems:
+            self.store.add_event("scheduler", "error", {"error": "Preflight failed: " + "; ".join(problems)})
+            self.notify("Preflight failed, run not started:\n" + "\n".join(problems[:6]), severity="error", timeout=20)
+            return
         self.store.add_event("scheduler", "plan_start", {"tasks": len(plan.tasks), "goal": plan.goal[:200]})
         self.notify(f"Plan ready: {len(plan.tasks)} tasks, starting workers...", timeout=10)
         opts = RunOptions(parallel=2, escalate=False)  # failures stay visible, no silent escalation to the expensive model

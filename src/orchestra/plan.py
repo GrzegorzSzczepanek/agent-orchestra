@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from pathlib import Path
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, Awaitable, Callable, Literal
 
@@ -138,6 +139,22 @@ def _short_errors(exc: ValidationError) -> str:
         loc = ".".join(str(x) for x in e["loc"])
         parts.append(f"{loc}: {e['msg']}")
     return "; ".join(parts)
+
+
+def preflight(plan: Plan, repo: Path) -> list[str]:
+    """Problems that would make tasks fail instantly (missing test binary, bad cwd), checked before the run starts."""
+    from .delegate import _missing_test_binary  # local import: delegate does not depend on plan
+
+    problems = []
+    for t in plan.tasks:
+        workdir = repo / t.cwd if t.cwd else repo
+        if t.cwd and not workdir.is_dir():
+            problems.append(f"{t.id}: cwd {t.cwd!r} is not a directory in the repo")
+            continue
+        missing = _missing_test_binary(t.test_cmd, workdir)
+        if missing:
+            problems.append(f"{t.id}: test_cmd command not found {missing!r} (use a PATH binary, e.g. python3 -m pytest)")
+    return problems
 
 
 PLANNER_PROMPT = """You are the planner in a cost-aware multi-agent coding setup.

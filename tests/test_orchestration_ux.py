@@ -310,3 +310,16 @@ def test_plan_rewrites_venv_test_cmd():
     plan = Plan.model_validate({"goal": "g", "tasks": [
         {"id": "a", "description": "d", "acceptance": ["x"], "test_cmd": ".venv/bin/pytest -q tests/"}]})
     assert plan.tasks[0].test_cmd == "python3 -m pytest -q tests/"
+
+
+def test_preflight_reports_missing_binary_and_cwd(tmp_path):
+    from orchestra.plan import Plan, preflight
+
+    def task(i, **kw):
+        return {"id": i, "description": "d", "acceptance": ["x"], "test_cmd": "python3 -c pass", **kw}
+
+    plan = Plan.model_validate({"goal": "g", "tasks": [
+        task("ok"), task("nobin", test_cmd="no-such-binary-xyz -q"), task("nocwd", cwd="missing")]})
+    problems = preflight(plan, tmp_path)
+    assert len(problems) == 2
+    assert problems[0].startswith("nobin:") and problems[1].startswith("nocwd:")
