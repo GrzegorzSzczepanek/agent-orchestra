@@ -11,12 +11,13 @@ import os
 import re
 import shlex
 import shutil
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from .commandcode import (HeadlessResult, fresh_tokens, mask_secrets, parse_headless_output, status_for_exit_code,
-                         turn_usage)
+from .commandcode import (HeadlessResult, fresh_tokens, mask_secrets, parse_headless_output, parse_vibe_export,
+                         status_for_exit_code, turn_usage)
 from .config import Config, ModelRequired
 from .worktree import (IdleTimeout, StopWorker, Worktree, create_worktree, diff, remove_byproducts, remove_worktree,
                       run, safe_env)
@@ -137,56 +138,69 @@ async def delegate(
             if agent is None:
                 res.status, res.error = "worker_failed", f"Unknown worker: {worker}"
                 return res
+            # outside the worktree: the export must not end up in the diff
+            export_dir = tempfile.mkdtemp(prefix="orchestra-vibe-") if "{export_dir}" in agent.headless else ""
             try:
-                argv = agent.headless_argv(prompt, model or None)
-            except ModelRequired as exc:
-                res.status, res.error = "config_error", str(exc)
-                return res
-            turns_usage: dict[str, int] = {"tokens_in": 0, "tokens_out": 0, "cache_read": 0, "cache_write": 0}
+                try:
+                    argv = agent.headless_argv(prompt, model or None, export_dir=export_dir)
+                except ModelRequired as exc:
+                    res.status, res.error = "config_error", str(exc)
+                    return res
+                turns_usage: dict[str, int] = {"tokens_in": 0, "tokens_out": 0, "cache_read": 0, "cache_write": 0}
 
-            def on_worker_line(line: str) -> None:
-                if on_line is not None:
-                    on_line(line)
-                u = turn_usage(line)
-                if u is not None:
-                    for key in turns_usage:
-                        turns_usage[key] += u.get(key, 0)
-                if token_limit > 0 and fresh_tokens(turns_usage) >= token_limit:
-                    raise StopWorker(f"token limit {token_limit} reached ({fresh_tokens(turns_usage)} fresh tokens so far)")
+                def on_worker_line(line: str) -> None:
+                    if on_line is not None:
+                        on_line(line)
+                    u = turn_usage(line)
+                    if u is not None:
+                        for key in turns_usage:
+                            turns_usage[key] += u.get(key, 0)
+                    if token_limit > 0 and fresh_tokens(turns_usage) >= token_limit:
+                        raise StopWorker(f"token limit {token_limit} reached ({fresh_tokens(turns_usage)} fresh tokens so far)")
 
-            try:
-                code, out, err = await run(argv, workdir, timeout=timeout_s, on_line=on_worker_line,
-                                           env=safe_env(agent.env_passthrough),
-                                           idle_timeout=idle_timeout_s if agent.streams_output else None)
-            except StopWorker as exc:
-                res.status, res.error, res.usage = "over_budget", str(exc), turns_usage
-                return res
-            except FileNotFoundError:
-                res.status, res.error = "worker_not_found", f"Missing binary: {argv[0]}"
-                return res
-            except IdleTimeout:
-                res.status, res.error = "timeout", f"Worker stalled: no output for {idle_timeout_s:g}s, killed"
-                return res
-            except asyncio.TimeoutError:
-                res.status, res.error = "timeout", f"Worker exceeded {timeout_s}s"
-                return res
-            res.worker_exit_code = code
-            hr: HeadlessResult = parse_headless_output(out)
-            if hr.found_result:
-                res.worker_text = _tail(mask_secrets(hr.final_text))
-            else:
-                res.worker_text = _tail(mask_secrets(out[-2000:]))
-            res.usage, res.cost_usd, res.session_id = hr.usage, hr.cost_usd, hr.session_id
-            if code != 0:
-                res.status = status_for_exit_code(code)
-                if _LIMIT_STOP.search(out + "\n" + err):  # e.g. vibe exits 3 on "Stopped: turn_limit", not an auth error
+                try:
+                    code, out, err = await run(argv, workdir, timeout=timeout_s, on_line=on_worker_line,
+                                               env=safe_env(agent.env_passthrough),
+                                               idle_timeout=idle_timeout_s if agent.streams_output else None)
+                except StopWorker as exc:
+                    res.status, res.error, res.usage = "over_budget", str(exc), turns_usage
+                    return res
+                except FileNotFoundError:
+                    res.status, res.error = "worker_not_found", f"Missing binary: {argv[0]}"
+                    return res
+                except IdleTimeout:
+                    res.status, res.error = "timeout", f"Worker stalled: no output for {idle_timeout_s:g}s, killed"
+                    return res
+                except asyncio.TimeoutError:
+                    res.status, res.error = "timeout", f"Worker exceeded {timeout_s}s"
+                    return res
+                res.worker_exit_code = code
+                hr: HeadlessResult = parse_headless_output(out)
+                if hr.found_result:
+                    res.worker_text = _tail(mask_secrets(hr.final_text))
+                else:
+                    res.worker_text = _tail(mask_secrets(out[-2000:]))
+                res.usage, res.cost_usd, res.session_id = hr.usage, hr.cost_usd, hr.session_id
+                if export_dir:
+                    # vibe reports usage only in export.json, not in the streaming output
+                    export_file = Path(export_dir) / "export.json"
+                    if export_file.is_file():
+                        usage, cost = parse_vibe_export(export_file.read_text(encoding="utf-8"))
+                        if usage:
+                            res.usage, res.cost_usd = usage, cost
+                if code != 0:
+                    res.status = status_for_exit_code(code)
+                    if _LIMIT_STOP.search(out + "\n" + err):  # e.g. vibe exits 3 on "Stopped: turn_limit", not an auth error
+                        res.status = "max_turns"
+                elif hr.subtype == "max_turns":
                     res.status = "max_turns"
-            elif hr.subtype == "max_turns":
-                res.status = "max_turns"
-            elif hr.subtype == "error" or hr.is_error:
-                res.status = "worker_failed"
-            if res.status != "ok":
-                res.error = _tail(mask_secrets(hr.error or err.strip() or hr.subtype or f"exit code {code}"))
+                elif hr.subtype == "error" or hr.is_error:
+                    res.status = "worker_failed"
+                if res.status != "ok":
+                    res.error = _tail(mask_secrets(hr.error or err.strip() or hr.subtype or f"exit code {code}"))
+            finally:
+                if export_dir:
+                    shutil.rmtree(export_dir, ignore_errors=True)
 
         if test_cmd and res.status == "ok":
             tcode, tout, terr = await run(shlex.split(test_cmd), workdir, timeout=timeout_s,
