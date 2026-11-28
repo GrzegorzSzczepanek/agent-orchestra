@@ -25,6 +25,7 @@ from .config import ROLE_NAMES, Config, save_overrides
 from .controller import AgentSpec, Controller, orchestra_mcp_server
 from .progress import RunView, TaskView, build_runs
 from .render import render_events, status_of
+from .staleness import RUNNING
 from .store import EventStore
 from .worktree import view_diff
 
@@ -476,6 +477,7 @@ class OrchestraApp(App[None]):
     #toolbar { height: 3; }
     #toolbar Button { margin-right: 0; min-width: 0; padding: 0 1; }
     #rolebar { height: 1; color: $text-muted; padding: 0 1; }
+    #stalebar { height: 1; color: $warning; display: none; padding: 0 1; }
     #side { width: 62%; min-width: 44; max-width: 104; border-right: solid $primary; }
     #main { width: 1fr; }
     #log, #diff { height: 1fr; }
@@ -525,6 +527,7 @@ class OrchestraApp(App[None]):
             for bid, label in BUTTONS:
                 yield Button(label, id=bid)
         yield Static("", id="rolebar", markup=False)
+        yield Static("", id="stalebar", markup=False)
         with Horizontal():
             with Vertical(id="side"):
                 yield DataTable(id="agents", cursor_type="row")
@@ -543,6 +546,7 @@ class OrchestraApp(App[None]):
         self._hint = self.query_one("#hint", Static)
         self._prompt = self.query_one("#prompt", PromptArea)
         self._rolebar = self.query_one("#rolebar", Static)
+        self._stalebar = self.query_one("#stalebar", Static)
         self._jobs: set[asyncio.Task] = set()
         self._task_last: dict[str, float] = {}  # task row -> time of the worker's last step (stall detection)
         self._tasks_view: dict[str, TaskView] = {}
@@ -561,7 +565,9 @@ class OrchestraApp(App[None]):
         self.set_interval(self.poll_s, self.poll)
         self.set_interval(1.0, self._tick_tasks)  # elapsed time and idle warning tick every second
         self.set_interval(2.0, self.refresh_roles)  # `orchestra roles` or another process may have changed the roles
+        self.set_interval(10.0, self.check_code)  # the code on disk may have changed since this process started
         self.refresh_roles()
+        self.check_code()
         if self.controller is not None:
             self.run_worker(self.controller.start_all(), exclusive=False)
         self.poll()
@@ -580,6 +586,15 @@ class OrchestraApp(App[None]):
         if len(workers) > 1:
             parts.append("workers: " + ",".join(workers) + " (parallel)")
         self._rolebar.update("Roles: " + " | ".join(parts) + "   (* = changed, F8)")
+
+    def check_code(self) -> None:
+        """Show the stale-code warning bar when the running code no longer matches the code on disk."""
+        message = RUNNING.stale_message()
+        if message:
+            self._stalebar.update(message)
+            self._stalebar.display = True
+        else:
+            self._stalebar.display = False
 
     async def on_unmount(self) -> None:
         for job in self._jobs:
