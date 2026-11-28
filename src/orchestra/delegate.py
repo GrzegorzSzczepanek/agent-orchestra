@@ -15,9 +15,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from .commandcode import HeadlessResult, mask_secrets, parse_headless_output, status_for_exit_code
+from .commandcode import (HeadlessResult, fresh_tokens, mask_secrets, parse_headless_output, status_for_exit_code,
+                         turn_usage)
 from .config import Config, ModelRequired
-from .worktree import IdleTimeout, Worktree, create_worktree, diff, remove_byproducts, remove_worktree, run, safe_env
+from .worktree import (IdleTimeout, StopWorker, Worktree, create_worktree, diff, remove_byproducts, remove_worktree,
+                      run, safe_env)
 
 
 @dataclass
@@ -85,6 +87,7 @@ async def delegate(
     base: str = "HEAD",
     timeout_s: float = 900,
     idle_timeout_s: float | None = None,
+    token_limit: int = 0,
     keep_worktree: bool = True,
     fake_files: dict[str, str] | None = None,
     cwd: str = "",
@@ -139,10 +142,25 @@ async def delegate(
             except ModelRequired as exc:
                 res.status, res.error = "config_error", str(exc)
                 return res
+            turns_usage: dict[str, int] = {"tokens_in": 0, "tokens_out": 0, "cache_read": 0, "cache_write": 0}
+
+            def on_worker_line(line: str) -> None:
+                if on_line is not None:
+                    on_line(line)
+                u = turn_usage(line)
+                if u is not None:
+                    for key in turns_usage:
+                        turns_usage[key] += u.get(key, 0)
+                if token_limit > 0 and fresh_tokens(turns_usage) >= token_limit:
+                    raise StopWorker(f"token limit {token_limit} reached ({fresh_tokens(turns_usage)} fresh tokens so far)")
+
             try:
-                code, out, err = await run(argv, workdir, timeout=timeout_s, on_line=on_line,
+                code, out, err = await run(argv, workdir, timeout=timeout_s, on_line=on_worker_line,
                                            env=safe_env(agent.env_passthrough),
                                            idle_timeout=idle_timeout_s if agent.streams_output else None)
+            except StopWorker as exc:
+                res.status, res.error, res.usage = "over_budget", str(exc), turns_usage
+                return res
             except FileNotFoundError:
                 res.status, res.error = "worker_not_found", f"Missing binary: {argv[0]}"
                 return res

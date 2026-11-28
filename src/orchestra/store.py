@@ -175,13 +175,14 @@ class EventStore:
         """Sum of tokens and cost of task attempts (task_attempt events) in a given run."""
         with self._lock:
             row = self._db.execute(
-                "SELECT SUM(tokens_in) ti, SUM(tokens_out) tout, SUM(cost) c, COUNT(*) n FROM events "
+                "SELECT SUM(tokens_in) ti, SUM(tokens_out) tout, SUM(cost) c, COUNT(*) n, "
+                "SUM(json_extract(payload_json, '$.cache_read')) cr FROM events "
                 "WHERE kind = 'task_attempt' AND json_extract(payload_json, '$.run_id') = ? "
                 "AND json_extract(payload_json, '$.task_id') = ?",
                 (run_id, task_id),
             ).fetchone()
         return {"tokens_in": row["ti"] or 0, "tokens_out": row["tout"] or 0, "cost": row["c"] or 0.0,
-                "attempts": row["n"] or 0}
+                "cache_read": row["cr"] or 0, "attempts": row["n"] or 0}
 
     # --- delegation ledger (cost and profitability, see ledger.py) ---
     def add_delegation(self, *, run_id: str, task_id: str, outcome: str, worker: str = "", worker_tokens_in: int = 0,
