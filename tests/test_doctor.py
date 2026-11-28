@@ -83,6 +83,33 @@ async def test_doctor_smoke_skipped_by_default(fake_path):
     assert c["cmd: smoke test headless"].status == SKIP and "--smoke" in c["cmd: smoke test headless"].hint
 
 
+async def test_doctor_health_yellow_when_not_probed(fake_path):
+    rep = await run_doctor(load_config(ROOT / "agents.toml"), timeout=20, others=False)
+    h = by_name(rep)["commandcode health"]
+    assert h.status == WARN and "not verified" in h.detail and "--smoke" in h.hint
+
+
+async def test_doctor_health_green_when_smoke_passes(fake_path):
+    rep = await run_doctor(load_config(ROOT / "agents.toml"), smoke=True, timeout=20, others=False)
+    h = by_name(rep)["commandcode health"]
+    assert h.status == PASS and "credits" in h.detail
+
+
+@pytest.mark.parametrize("code,status,needle", [(10, FAIL, "credits"), (5, WARN, "rate limited")])
+async def test_doctor_health_reflects_smoke_failure(fake_path, monkeypatch, code, status, needle):
+    monkeypatch.setenv("FAKE_CMD_HEADLESS_CODE", str(code))
+    rep = await run_doctor(load_config(ROOT / "agents.toml"), smoke=True, timeout=20, others=False)
+    h = by_name(rep)["commandcode health"]
+    assert h.status == status and needle in h.detail and h.hint
+
+
+async def test_doctor_health_red_when_not_logged_in(fake_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CMD_UNAUTH", "1")
+    rep = await run_doctor(load_config(ROOT / "agents.toml"), timeout=20, others=False)
+    h = by_name(rep)["commandcode health"]
+    assert h.status == FAIL and "not logged in" in h.detail and "cmd login" in h.hint
+
+
 async def test_doctor_unauthenticated_and_bad_model(fake_path, monkeypatch):
     monkeypatch.setenv("FAKE_CMD_UNAUTH", "1")
     monkeypatch.setenv("ORCHESTRA_CMD_MODEL", "model-that-does-not-exist")

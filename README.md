@@ -164,6 +164,12 @@ A `run_plan` task has: `id`, `description`, `files`, `acceptance`, `test_cmd` (a
 
 Real cost: a single worker attempt on real tasks uses on the order of 50 to 170k input tokens (mostly context and cache), and the fixed overhead of `cmd -p` is about 15k tokens. It pays off for tasks with a clear test and 1 to 3 files, not for one-line fixes.
 
+## Command Code rate limits
+
+`cmd` exits with code 5 (`rate_limited`) when you hit the per-window limit and code 10 (`insufficient_credits`) when the plan or the credits run out. Neither is a configuration error: wait for the window to reset (Go plan: 3 USD per 5 h, 6 USD per 7 days, 10 USD per month) or top up, and rerun the task.
+
+`orchestra doctor` reports both in the `commandcode health` section: green means login, credits and the rate limit are fine, yellow means rate limited or not verified, red means not logged in, no credits or a broken setup, each with a hint on what to do. `orchestra doctor --smoke` sends one short request that checks login, credits and the rate limit for real; without it the section stays yellow, because the doctor spends nothing by default.
+
 ## Configuration and CLI
 
 `agents.toml` describes the agents (ACP command, headless command, `env_passthrough`, model, cost tier) and roles (`planner`, `reviewer`, `implementer`). Built in: Claude Code (through an ACP adapter), Mistral Vibe, Command Code, Codex, Antigravity, OpenCode.
