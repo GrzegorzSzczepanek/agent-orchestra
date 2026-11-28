@@ -10,7 +10,7 @@ def test_load_repo_config():
     assert set(cfg.agents) >= {"claude", "codex", "antigravity", "opencode", "commandcode", "vibe"}
     assert cfg.roles["implementer"] == "commandcode"  # agent_for_role depends on the installed binaries
     assert cfg.agents["commandcode"].acp == ("cmd", "acp")
-    assert cfg.agents["vibe"].acp == ("vibe", "acp")
+    assert cfg.agents["vibe"].acp == ("vibe-acp",)
     assert "vibe" in cfg.fallback_order
 
 
