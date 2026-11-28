@@ -447,7 +447,12 @@ class Scheduler:
             await git(["worktree", "remove", "--force", str(self._integ.path)], self.repo)
         except GitError:
             pass
-        self._log("run_end", {"ok": report.ok, "integration_branch": report.integration_branch})
+        done = sum(1 for o in outcomes.values() if o.status == "done")
+        failed = [o for o in outcomes.values() if o.status == "failed"]
+        first_err = failed[0].error[:200] if failed else ""
+        self._log("run_end", {"ok": report.ok, "integration_branch": report.integration_branch,
+                              "done": done, "total": len(outcomes),
+                              "first_error": first_err})
         return report
 
 

@@ -121,8 +121,14 @@ def fmt_event(ev: Event, compact: bool = False) -> Text | None:
             return Text(f"{clock}   {STATUS_ICON.get(p.get('status', ''), '?')} {p.get('task_id')} {p.get('status')}",
                         style=style)
         case "run_end":
-            return Text(f"{clock} ■ run {p.get('run_id')} {'OK' if p.get('ok') else 'with errors'}, "
-                        f"branch {p.get('integration_branch')}", style="bold cyan" if p.get("ok") else "bold red")
+            done, total = p.get("done", "?"), p.get("total", "?")
+            err = p.get("first_error", "")
+            line = Text(f"{clock} ■ run {p.get('run_id')} {'OK' if p.get('ok') else 'with errors'} "
+                        f"({done}/{total} done), branch {p.get('integration_branch')}",
+                        style="bold cyan" if p.get("ok") else "bold red")
+            if err:
+                line.append(f"\n      first error: {err}", style="red")
+            return line
         case "delegate":
             return Text(f"{clock} ⇒ delegate {ev.agent}: {p.get('status')} ({p.get('branch', '')}){tok}", style="magenta")
         case "role_attempt":

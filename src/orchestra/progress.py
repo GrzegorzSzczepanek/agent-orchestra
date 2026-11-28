@@ -15,6 +15,7 @@ class TaskView:
     depends_on: list[str] = field(default_factory=list)
     description: str = ""
     status: str = "pending"  # pending | running | done | failed | blocked | skipped | over_budget
+    error: str = ""  # first error message when failed/blocked
     attempts: int = 0
     worker: str = ""
     last_attempt: str = ""  # status of the worker's last attempt (ok, tests_failed, ...)
@@ -72,5 +73,6 @@ def build_runs(events: list[Event]) -> dict[str, RunView]:
             case "task_end":
                 t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
                 t.status, t.ended = p.get("status", "failed"), ev.ts
+                t.error = p.get("error", "") or t.error
                 t.escalated = t.escalated or bool(p.get("escalated"))
     return runs

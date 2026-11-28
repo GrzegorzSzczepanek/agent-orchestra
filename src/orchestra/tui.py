@@ -645,7 +645,11 @@ class OrchestraApp(App[None]):
                 table.update_cell(key, "tin", str(t.tokens_in), update_width=True)
                 table.update_cell(key, "tout", str(t.tokens_out), update_width=True)
         done = sum(t.status == "done" for t in run.tasks.values())
-        self.sub_title = f"run {run.run_id}: {done}/{len(run.tasks)} done" + (" (finished)" if run.finished else "")
+        failed = [t for t in run.tasks.values() if t.status == "failed"]
+        title = f"run {run.run_id}: {done}/{len(run.tasks)} done" + (" (finished)" if run.finished else "")
+        if run.finished and failed:
+            title += f" — first error: {failed[0].id}: {(failed[0].error or '')[:60]}"
+        self.sub_title = title
 
     def select_agent(self, name: str) -> None:
         self.selected = name
