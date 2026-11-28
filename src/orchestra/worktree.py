@@ -169,24 +169,35 @@ async def create_worktree(repo: str | Path, name: str = "task", base: str = "HEA
     return Worktree(path=path, branch=branch, base=base_sha)
 
 
-def _is_test_byproduct(path: str) -> bool:
-    """Python bytecode written by running the tests: *.pyc files and anything inside __pycache__."""
-    return path.endswith(".pyc") or "__pycache__" in path.split("/")[:-1]
+# Directories holding agent state (for example .commandcode with taste and settings) that must stay out of the diff.
+AGENT_STATE_DIRS = frozenset((".commandcode",))
+
+
+def _is_byproduct(path: str) -> bool:
+    """Files that must not reach the diff: Python bytecode (*.pyc, __pycache__) and agent state in AGENT_STATE_DIRS."""
+    parts = path.split("/")[:-1]
+    return path.endswith(".pyc") or "__pycache__" in parts or any(part in AGENT_STATE_DIRS for part in parts)
+
+
+def _is_byproduct_dir(rel: Path) -> bool:
+    """Whether an emptied directory may be removed: __pycache__ or anything inside AGENT_STATE_DIRS."""
+    return "__pycache__" in rel.parts or any(part in AGENT_STATE_DIRS for part in rel.parts)
 
 
 async def remove_byproducts(workdir: str | Path) -> None:
-    """Delete untracked Python bytecode under workdir so it never reaches the diff or the worker's commit.
+    """Delete untracked byproducts (Python bytecode, agent state directories) under workdir so they never reach the diff.
 
-    Tests write it into the worktree when the repository does not ignore it. Tracked files are untouched,
-    and paths the repository already ignores are skipped because git add -A would skip them anyway.
+    Tests and agents write them into the worktree when the repository does not ignore them, and emptied
+    __pycache__ and AGENT_STATE_DIRS directories are pruned. Tracked files are untouched, and paths the
+    repository already ignores are skipped because git add -A would skip them anyway.
     """
     workdir = Path(workdir)
     out = await git(["ls-files", "--others", "--exclude-standard", "-z"], workdir)
-    targets = [workdir / rel for rel in out.split("\0") if rel and _is_test_byproduct(rel)]
+    targets = [workdir / rel for rel in out.split("\0") if rel and _is_byproduct(rel)]
     for target in targets:
         target.unlink(missing_ok=True)
     for directory in sorted({t.parent for t in targets}, key=lambda p: len(p.parts), reverse=True):
-        while (directory != workdir and directory.name == "__pycache__"
+        while (directory != workdir and _is_byproduct_dir(directory.relative_to(workdir))
                and directory.is_dir() and not any(directory.iterdir())):
             directory.rmdir()
             directory = directory.parent
