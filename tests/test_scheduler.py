@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from orchestra.config import Config
-from orchestra.delegate import delegate
+from orchestra.delegate import DelegateResult, delegate
 from orchestra.plan import Plan, PlanError, PlanTask, extract_json, make_plan, parse_plan, plan_schema
 from orchestra.scheduler import RunOptions, Verdict, run_plan
 from orchestra.store import EventStore
@@ -173,6 +173,19 @@ async def test_failure_after_escalation_blocks_dependents_but_not_independent(en
     assert ends["bad"]["error"].startswith("tests_failed")  # the reason reaches the event log (TUI, watch)
     starts = [e.payload for e in store.events(limit=1000) if e.kind == "attempt_start" and e.payload["task_id"] == "bad"]
     assert [s["worker"] for s in starts] == ["cheap", "cheap", "strong"]  # which worker/model runs each attempt
+
+
+async def test_max_turns_is_not_retried_on_the_same_worker(env):
+    repo, store = env
+    calls = []
+
+    async def ex(task, prompt, worker, base):
+        calls.append(worker)
+        return DelegateResult(status="max_turns", error="Reached maximum conversation turns")
+
+    rep = await run_plan(plan_of(task("a")), CFG, repo, store, RunOptions(max_failures=2, escalate=False), executor=ex)
+    assert calls == ["cheap"] and rep.outcomes["a"].status == "failed"
+    assert rep.outcomes["a"].error.startswith("max_turns")
 
 
 async def test_hard_task_goes_straight_to_strong(env):

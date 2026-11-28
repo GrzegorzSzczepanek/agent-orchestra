@@ -149,7 +149,8 @@ def preflight(plan: Plan, repo: Path) -> list[str]:
     for t in plan.tasks:
         workdir = repo / t.cwd if t.cwd else repo
         if t.cwd and not workdir.is_dir():
-            problems.append(f"{t.id}: cwd {t.cwd!r} is not a directory in the repo")
+            problems.append(f"{t.id}: cwd {t.cwd!r} is not a directory in the repo {repo} (orchestra works only on "
+                            "that repo; for another repo, also a nested or git-ignored one, start `orch` inside it)")
             continue
         missing = _missing_test_binary(t.test_cmd, workdir)
         if missing:

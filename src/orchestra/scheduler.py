@@ -379,7 +379,8 @@ class Scheduler:
 
             feedback, prev_diff = _feedback(res), res.diff
             tier_failures += 1
-            limit = 1 if escalated else self.opt.max_failures
+            # a task that ran out of turns is too big for this worker: the same worker would burn the same tokens again
+            limit = 1 if escalated or status == "max_turns" else self.opt.max_failures
             if tier_failures >= limit:
                 if not tier_strong and self.opt.escalate and strong and strong != cheap:
                     tier_strong, escalated, tier_failures = True, True, 0
