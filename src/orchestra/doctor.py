@@ -35,6 +35,7 @@ from .worktree import run
 
 PASS, FAIL, SKIP, WARN = "PASS", "FAIL", "SKIP", "WARN"
 CMD_AGENT = "commandcode"
+HEALTH = "commandcode health"
 
 
 @dataclass
@@ -125,6 +126,38 @@ async def _capture(argv: Sequence[str], timeout: float, cwd: str | None = None) 
     return code, strip_ansi(out), strip_ansi(err)
 
 
+def _add_health(rep: Report) -> None:
+    """Green/yellow/red summary of Command Code: login, credits and rate limit.
+
+    Reuses the short request from the smoke check (if it ran), so a normal `orchestra doctor`
+    spends nothing and reports yellow ("not verified") instead.
+    """
+    by_name = {c.name: c for c in rep.checks}
+    login = by_name.get("cmd: login")
+    smoke = by_name.get("cmd: smoke test headless")
+    if login is not None and login.status == FAIL:
+        rep.add(HEALTH, FAIL, "not logged in",
+                "run `cmd login` yourself (or set COMMAND_CODE_API_KEY, e.g. on a server without a browser)")
+        return
+    if smoke is None or smoke.status == SKIP:
+        rep.add(HEALTH, WARN, "credits and rate limit not verified",
+                "run `orchestra doctor --smoke`: a short headless request checks login, credits and the rate limit")
+        return
+    if smoke.status == PASS:
+        rep.add(HEALTH, PASS, "login, credits and rate limit OK (short request)")
+    elif smoke.detail.startswith("insufficient_credits"):
+        rep.add(HEALTH, FAIL, "no credits or plan limit reached",
+                "top up, or wait for the plan window to reset (Go: 3 USD/5 h, 6 USD/7 days, 10 USD/month)")
+    elif smoke.detail.startswith("rate_limited"):
+        rep.add(HEALTH, WARN, "rate limited (temporary)",
+                "wait a moment and rerun `orchestra doctor --smoke`; rate_limited is not a configuration error")
+    elif smoke.detail.startswith("auth_failed"):
+        rep.add(HEALTH, FAIL, "authentication failed", "run `cmd login` and rerun the diagnostics")
+    else:
+        rep.add(HEALTH, FAIL, f"short request failed: {smoke.detail[:120]}",
+                smoke.hint or "paste this report so the parser can be adjusted")
+
+
 def _first_line(text: str, limit: int = 200) -> str:
     for line in text.splitlines():
         if line.strip():
@@ -200,6 +233,7 @@ async def _check_commandcode(
         for name in ("cmd: login", "cmd: model list", "cmd: smoke test headless", "cmd: ACP initialize",
                      "cmd: ACP session/new"):
             rep.add(name, SKIP, "skipped because the binary is missing")
+        rep.add(HEALTH, FAIL, "cmd not available", "install: npm i -g command-code")
         return
 
     try:
@@ -217,6 +251,7 @@ async def _check_commandcode(
         for name in ("cmd: login", "cmd: model list", "cmd: smoke test headless", "cmd: ACP initialize",
                      "cmd: ACP session/new"):
             rep.add(name, SKIP, "skipped because cmd does not start")
+        rep.add(HEALTH, FAIL, "cmd does not start", hint or "run `cmd --version` by hand")
         return
     rep.add("cmd: binary", PASS, f"{binary} {version}")
 
@@ -279,7 +314,7 @@ async def _check_commandcode(
                     "rate_limited": "rate limited, try again in a moment",
                     "max_turns": "turn limit reached (this also means headless works)",
                 }.get(status, "paste this report so the parser can be adjusted")
-                st = WARN if status == "max_turns" else FAIL
+                st = WARN if status in ("max_turns", "rate_limited") else FAIL
                 rep.add("cmd: smoke test headless", st,
                         f"{status} (code {code}, subtype={hr.subtype or '-'}): {hr.error or _first_line(err)}", hint)
         except Exception as exc:  # noqa: BLE001
@@ -299,6 +334,8 @@ async def _check_commandcode(
         rep.add("cmd: ACP initialize", FAIL, f"{type(exc).__name__}: {exc}",
                 "check `cmd acp` by hand; the `acp` mod must not be disabled in `settings`")
         rep.add("cmd: ACP session/new", SKIP, "skipped")
+
+    _add_health(rep)
 
 
 async def _check_optional_agent(rep: Report, name: str, agent: AgentConfig, *, timeout: float, cwd: str) -> None:
