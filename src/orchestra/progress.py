@@ -25,6 +25,7 @@ class TaskView:
     escalated: bool = False
     tokens_in: int = 0
     tokens_out: int = 0
+    cache_read: int = 0  # part of tokens_in served from the prompt cache
     started: float = 0.0
     ended: float = 0.0
 
@@ -78,6 +79,7 @@ def build_runs(events: list[Event]) -> dict[str, RunView]:
                 t.escalated = t.escalated or bool(p.get("escalated"))
                 t.tokens_in += ev.tokens_in
                 t.tokens_out += ev.tokens_out
+                t.cache_read += int(p.get("cache_read", 0))
             case "task_end":
                 t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
                 t.status, t.ended = p.get("status", "failed"), ev.ts
