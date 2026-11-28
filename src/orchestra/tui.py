@@ -553,7 +553,7 @@ class OrchestraApp(App[None]):
             b.can_focus = False
         table = self._table
         for key, label in (("agent", "agent / task"), ("status", "status"), ("model", "model"), ("time", "time"),
-                           ("tin", "in"), ("tout", "out"),
+                           ("tin", "in"), ("cache", "cached"), ("tout", "out"),
                            ("cost", "$"), ("where", "where"), ("goal", "goal / prompt")):
             table.add_column(label, key=key)
         msgs = self.store.messages(0, limit=1_000_000)
@@ -619,7 +619,7 @@ class OrchestraApp(App[None]):
         for agent in [a for a in self._status if not a.startswith("task:")]:
             show = self._visible(agent)
             if show and agent not in self._shown:
-                self._table.add_row(ROW_LABEL.get(agent, agent), "", "", "", "0", "0", "0.00", "", "", key=agent)
+                self._table.add_row(ROW_LABEL.get(agent, agent), "", "", "", "0", "", "0", "0.00", "", "", key=agent)
                 self._shown.add(agent)
             elif not show and agent in self._shown:
                 self._table.remove_row(agent)
@@ -707,10 +707,12 @@ class OrchestraApp(App[None]):
             key, status = f"task:{t.id}", TASK_STATUS.get(t.status, t.status)
             if key not in self._status:
                 self._status[key] = t.status
-                table.add_row(f"   ▸ {t.id}", status, "", "", str(t.tokens_in), str(t.tokens_out), "-", "", "", key=key)
+                table.add_row(f"   ▸ {t.id}", status, "", "", str(max(t.tokens_in - t.cache_read, 0)), str(t.cache_read),
+                              str(t.tokens_out), "-", "", "", key=key)
             else:
                 table.update_cell(key, "status", status + (f" ({t.attempts})" if t.attempts else ""), update_width=True)
-                table.update_cell(key, "tin", str(t.tokens_in), update_width=True)
+                table.update_cell(key, "tin", str(max(t.tokens_in - t.cache_read, 0)), update_width=True)
+                table.update_cell(key, "cache", str(t.cache_read), update_width=True)
                 table.update_cell(key, "tout", str(t.tokens_out), update_width=True)
             self._tasks_view[key] = t
         done = sum(t.status == "done" for t in run.tasks.values())
