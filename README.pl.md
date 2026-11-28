@@ -162,6 +162,12 @@ Zadanie w `run_plan`: `id`, `description`, `files`, `acceptance`, `test_cmd` (ko
 
 Realny koszt: pojedyncza próba workera w prawdziwych zadaniach zużywa rzędu 50 do 170 tys. tokenów wejścia (głównie kontekst i cache), a stały narzut `cmd -p` to około 15 tys. tokenów. Opłaca się to dla zadań z jasnym testem i 1 do 3 plikami, a nie dla jednolinijkowych poprawek.
 
+## Limity Command Code
+
+`cmd` kończy się kodem 5 (`rate_limited`), gdy trafisz na limit w oknie czasowym, a kodem 10 (`insufficient_credits`), gdy skończy się plan albo kredyty. Żaden z nich nie jest błędem konfiguracji: poczekaj na reset okna (plan Go: 3 USD na 5 h, 6 USD na 7 dni, 10 USD na miesiąc) albo doładuj konto i uruchom zadanie ponownie.
+
+`orchestra doctor` pokazuje oba w sekcji `commandcode health`: zielony oznacza, że login, kredyty i limit są w porządku, żółty oznacza rate limit albo brak weryfikacji, czerwony oznacza brak logowania, brak kredytów albo zepsutą konfigurację, każdy z podpowiedzią, co zrobić. `orchestra doctor --smoke` wysyła jedno krótkie zapytanie, które naprawdę sprawdza login, kredyty i limit; bez niego sekcja zostaje żółta, bo domyślnie doctor nic nie wydaje.
+
 ## Konfiguracja i CLI
 
 `agents.toml` opisuje agentów (komenda ACP, komenda headless, `env_passthrough`, model, poziom kosztowy) i role (`planner`, `reviewer`, `implementer`). Wbudowani: Claude Code (przez adapter ACP), Mistral Vibe, Command Code, Codex, Antigravity, OpenCode.
