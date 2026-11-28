@@ -124,8 +124,22 @@ def test_session_start_formatting() -> None:
     lines = render_events([ev("session_start", {"cwd": "/tmp/work"}, session="sess-1")])
     assert len(lines) == 1
     text = str(lines[0])
-    assert "sess-1" in text
-    assert "/tmp/work" in text
+    assert "agent" in text  # agent name is shown
+    assert "work" in text  # short cwd (last path component)
+
+
+def test_session_start_worktree_formatting() -> None:
+    wt = "/repo/.orchestra/worktrees/fix-42"
+    lines = render_events([ev("session_start", {"cwd": wt})])
+    assert "wt:fix-42" in str(lines[0])
+
+
+def test_prompt_start_shows_goal() -> None:
+    lines = render_events([ev("prompt_start", {"text": "Fix the login bug in auth.py\n\nDetails..."})])
+    assert len(lines) == 1
+    text = str(lines[0])
+    assert "Fix the login bug" in text
+    assert "Details" not in text  # only the first line, shortened
 
 
 def test_session_end_formatting() -> None:

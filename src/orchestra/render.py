@@ -56,8 +56,6 @@ def render_events(events: list[Event], compact: bool = False) -> list[Text]:
 def _render_one(ev: Event, compact: bool = False) -> Text | None:
     p = ev.payload
     match ev.kind:
-        case "prompt_start":
-            return Text("▶ " + p.get("text", ""), style="bold cyan")
         case "tool_call":
             return Text(f"⚙ {p.get('title', '')} ({p.get('kind') or 'tool'})", style="yellow")
         case "tool_update":
@@ -69,7 +67,16 @@ def _render_one(ev: Event, compact: bool = False) -> Text | None:
         case "prompt_end":
             return Text(f"■ turn ended ({p.get('stop_reason')}), tokens {ev.tokens_in}/{ev.tokens_out}", style="blue")
         case "session_start":
-            return Text(f"● session {ev.session} in {p.get('cwd', '')}", style="dim")
+            cwd = p.get("cwd", "")
+            short = cwd.rstrip("/").rsplit("/", 1)[-1] if cwd else ""
+            if "/worktrees/" in cwd:
+                short = "wt:" + cwd.rstrip("/").rsplit("/worktrees/", 1)[1]
+            return Text(f"● {ev.agent} session in {short or cwd}", style="dim")
+        case "prompt_start":
+            text = p.get("text", "")
+            first = text.strip().splitlines()[0] if text.strip() else ""
+            goal = first if len(first) <= 80 else first[:79] + "…"
+            return Text(f"▶ {goal}", style="bold cyan")
         case "session_end":
             return Text("○ session ended", style="dim")
         case "error":

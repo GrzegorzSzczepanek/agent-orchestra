@@ -67,7 +67,7 @@ Model workera: `default_model` w `agents.toml` (domyślnie `deepseek/deepseek-v4
 
 Claude jest domyślny, ale nie wymagany. Wszystko ma fallback i wszystko da się zmienić w TUI.
 
-**Klient sterujący.** `orch` wybiera pierwszego znalezionego klienta (`claude`, `opencode`, `codex`) albo tego, którego podasz w `--client`. Do każdego podpina ten sam serwer MCP `orchestra` i tę samą instrukcję rozbijania zadań, różni się tylko sposób podłączenia. Gdy nie ma żadnego, `orch` nie kończy się błędem: otwiera samo TUI, a przycisk **▶ Plan** (F7) przyjmuje cel, który rola planner rozbija na zadania, albo plik planu napisany przez Ciebie (szablon zapisze `orchestra init-plan`).
+**Klient sterujący.** `orch` wybiera pierwszego znalezionego klienta (`claude`, `vibe`, `opencode`, `codex`) albo tego, którego podasz w `--client` (np. `orch --client vibe`). Do każdego podpina ten sam serwer MCP `orchestra` i tę samą instrukcję rozbijania zadań, różni się tylko sposób podłączenia. Gdy nie ma żadnego, `orch` nie kończy się błędem: otwiera samo TUI, a przycisk **▶ Plan** (F7) przyjmuje cel, który rola planner rozbija na zadania, albo plik planu napisany przez Ciebie (szablon zapisze `orchestra init-plan`).
 
 **Role z fallbackiem.** `planner`, `reviewer` i `implementer` wskazują agentów z `agents.toml`. Jeśli wskazany agent nie jest zainstalowany, rola przechodzi na pierwszego dostępnego (planner i reviewer wolą poziom `strong`, worker `cheap`, potem kolejność z `fallback_order`). Pasek pod przyciskami pokazuje, kto co robi, a `*` oznacza zmianę względem `agents.toml`. **⚙ Roles** (F8) pozwala wybrać dowolnego agenta dla każdej roli i ustawić jego model, to samo robi `orchestra roles` w terminalu. Wybór zapisuje się w `.orchestra/roles.json` i obowiązuje od następnego przebiegu, także tych uruchomionych z Claude Code, OpenCode albo Codex. Słabszy planner gorzej dzieli zadania, taka jest cena braku mocnego modelu.
 
@@ -100,7 +100,7 @@ implementer = "mycli"
 
 ## Interfejs
 
-Wszystko jest widoczne od razu, a każda akcja ma przycisk i F-klawisz (skróty tekstowe `/hint`, `/detail`, `/cancel`, `/msg` istnieją, ale nie są potrzebne).
+Wszystko jest widoczne od razu, a każda akcja ma przycisk i F-klawisz (skróty tekstowe `/hint`, `/detail`, `/cancel`, `/msg` istnieją, ale nie są potrzebne). Tabela agentów pokazuje **where** (worktree lub katalog, w którym pracuje agent) i **goal / prompt** - pierwszy wiersz tego, co agent robi w tej chwili - obok statusu i tokenów.
 
 | Przycisk | Klawisz | Co robi |
 | --- | --- | --- |
@@ -175,7 +175,7 @@ orchestra init-plan [plan.json]                szablon do ręcznego podziału za
 orchestra watch [--repo .]                     podgląd przebiegów na żywo (tylko odczyt)
 orchestra-tui --repo . --agents commandcode    TUI (--demo pokazuje agenty mock)
 orchestra-mcp                                  serwer MCP (stdio)
-orch [KATALOG] [--client auto|claude|opencode|codex|none] [--agents a,b] [--no-watch]   klient + TUI w jednym oknie
+orch [KATALOG] [--client auto|claude|vibe|opencode|codex|none] [--agents a,b] [--no-watch]   klient + TUI w jednym oknie
 scripts/go.sh "cel" [--claude] [--plan-only]   plan i wykonanie jednym poleceniem, bez Claude Code
 ```
 

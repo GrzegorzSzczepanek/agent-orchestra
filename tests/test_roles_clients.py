@@ -125,12 +125,13 @@ def test_cli_roles_set_and_init_plan(tmp_path, capsys, monkeypatch):
 
 # --- klienci launchera ---
 def test_detect_client_prefers_order_and_falls_back_to_none(monkeypatch, tmp_path):
-    for name in ("opencode", "codex"):
+    for name in ("vibe", "opencode", "codex"):
         f = tmp_path / name
         f.write_text("#!/bin/sh\n")
         f.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert detect_client() == "opencode"
+    assert detect_client() == "vibe"
+    assert detect_client("opencode") == "opencode"
     assert detect_client("codex") == "codex"
     assert detect_client(NONE) == NONE
     with pytest.raises(FileNotFoundError):
@@ -163,6 +164,13 @@ def test_build_launch_per_client(tmp_path):
     assert "mcp_servers.orchestra.command=" in joined and "mcp_servers.orchestra.env={ORCHESTRA_REPO=" in joined
     assert x.argv[0] == "codex" and "SKILL" in x.argv[-1]
     assert 'mcp_servers.orchestra.default_tools_approval_mode="approve"' in x.argv
+
+    v = build_launch("vibe", repo, cfg, "SKILL", ["--model", "mistral-large-4"])
+    assert v.argv[0] == "bash" and v.argv[1] == "-c"
+    script = v.argv[2]
+    assert "vibe mcp add orchestra" in script and "orchestra-mcp" in script
+    assert "ORCHESTRA_REPO=" in script and "SKILL" in script
+    assert v.argv[3:] == ["vibe", "--model", "mistral-large-4"]
     with pytest.raises(ValueError):
         build_launch("emacs", repo, cfg, "S")
 

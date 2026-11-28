@@ -41,6 +41,20 @@ STATUS_ICON = {"done": "✓ done", "idle": "○ idle", "working": "● working",
                "stopped": "· stopped", "": "·"}
 
 
+def _short_path(path: str, limit: int = 30) -> str:
+    """Shorten a worktree/repo path to its last meaningful part (e.g. .../worktrees/fix-42 -> fix-42)."""
+    p = path.rstrip("/")
+    if "/worktrees/" in p:
+        return "wt:" + p.rsplit("/worktrees/", 1)[1]
+    return "…/" + p.rsplit("/", 1)[-1] if len(p) > limit else p
+
+
+def _short_text(text: str, limit: int = 50) -> str:
+    """First line of a prompt, cut to limit chars."""
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    return first if len(first) <= limit else first[: limit - 1] + "…"
+
+
 class PromptArea(TextArea):
     """Multi-line prompt: Enter submits, Ctrl+J or Shift+Enter adds a line, Tab moves focus."""
 
@@ -421,6 +435,8 @@ class OrchestraApp(App[None]):
         self.compact = True  # F9 switches to the full log (reasoning, raw tool output, full paths)
         self._last_id = 0
         self._status: dict[str, str] = {}
+        self._where: dict[str, str] = {}   # agent -> cwd/worktree from session_start
+        self._goal: dict[str, str] = {}    # agent -> current prompt (short) from prompt_start
         self._run_events: list = []
         self._task_run = ""
         self._msg_last = 0
@@ -460,7 +476,8 @@ class OrchestraApp(App[None]):
         for b in self.query("#toolbar Button"):
             b.can_focus = False
         table = self._table
-        for key, label in (("agent", "agent / task"), ("status", "status"), ("tin", "in"), ("tout", "out"), ("cost", "$")):
+        for key, label in (("agent", "agent / task"), ("where", "where"), ("goal", "goal / prompt"),
+                           ("status", "status"), ("tin", "in"), ("tout", "out"), ("cost", "$")):
             table.add_column(label, key=key)
         msgs = self.store.messages(0, limit=1_000_000)
         self._msg_last = msgs[-1].id if msgs else 0  # old messages are not replayed to agents
@@ -512,8 +529,13 @@ class OrchestraApp(App[None]):
                     continue
                 if ev.agent not in self._status:
                     self._status[ev.agent] = ""
-                    table.add_row(ROW_LABEL.get(ev.agent, ev.agent), "", "0", "0", "0.00", key=ev.agent)
+                    table.add_row(ROW_LABEL.get(ev.agent, ev.agent), "", "", "", "0", "0", "0.00", key=ev.agent)
                 self._status[ev.agent] = status_of(ev.kind, self._status[ev.agent])
+                # track where the agent works and what it is doing right now
+                if ev.kind == "session_start" and ev.payload.get("cwd"):
+                    self._where[ev.agent] = _short_path(ev.payload["cwd"])
+                if ev.kind == "prompt_start" and ev.payload.get("text"):
+                    self._goal[ev.agent] = _short_text(ev.payload["text"], 50)
             if run_changed:
                 self._refresh_tasks()
             if not self.selected and self._status:
@@ -527,6 +549,10 @@ class OrchestraApp(App[None]):
                 table.update_cell(agent, "tin", f"{int(tot['tokens_in'])}", update_width=True)
                 table.update_cell(agent, "tout", f"{int(tot['tokens_out'])}", update_width=True)
                 table.update_cell(agent, "cost", f"{tot['cost']:.2f}", update_width=True)
+                if agent in self._where:
+                    table.update_cell(agent, "where", self._where[agent], update_width=True)
+                if agent in self._goal:
+                    table.update_cell(agent, "goal", self._goal[agent], update_width=True)
         self._relay()
 
     def _latest_run(self) -> RunView | None:
@@ -548,7 +574,7 @@ class OrchestraApp(App[None]):
             key, status = f"task:{t.id}", TASK_STATUS.get(t.status, t.status)
             if key not in self._status:
                 self._status[key] = t.status
-                table.add_row(f"   ▸ {t.id}", status, str(t.tokens_in), str(t.tokens_out), "-", key=key)
+                table.add_row(f"   ▸ {t.id}", "", "", status, str(t.tokens_in), str(t.tokens_out), "-", key=key)
             else:
                 table.update_cell(key, "status", status + (f" ({t.attempts})" if t.attempts else ""), update_width=True)
                 table.update_cell(key, "tin", str(t.tokens_in), update_width=True)

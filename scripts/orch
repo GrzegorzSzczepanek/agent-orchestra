@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Global launcher: orch [DIRECTORY] [--client auto|claude|opencode|codex|none] [--no-watch] [--simple-watch] [--agents a,b] [-- client args]
+# Global launcher: orch [DIRECTORY] [--client auto|claude|vibe|opencode|codex|none] [--no-watch] [--simple-watch] [--agents a,b] [-- client args]
 set -euo pipefail
 
 SELF="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
@@ -18,7 +18,7 @@ usage() {
   cat <<'EOF'
 Start a coding client with the orchestra MCP server and a live TUI beside it.
 
-By default the first client found is started (claude, opencode, codex) in the
+By default the first client found is started (claude, vibe, opencode, codex) in the
 repository with the orchestra server and the task-splitting skill, and the TUI
 opens next to it: agents, stream, prompt, Ctrl+N new agent, F2 diff. Panes run
 in tmux (outside tmux orch starts a tmux session itself); without tmux a new
@@ -32,7 +32,7 @@ Usage:
 
 Options:
   DIRECTORY          Git repository to work in (default: current directory).
-  --client NAME      Client to start: auto, claude, opencode, codex or none
+  --client NAME      Client to start: auto, claude, vibe, opencode, codex or none
                      (default: auto, the first one found in PATH).
   --no-watch         Do not open the TUI beside the client.
   --simple-watch     Watch only run_plan tasks, without prompts.
@@ -45,6 +45,7 @@ Examples:
   orch
   orch ~/src/project
   orch --client claude --agents claude,commandcode
+  orch --client vibe
   orch --client none
   orch --simple-watch -- --model sonnet
 EOF
@@ -74,7 +75,7 @@ fi
 CONFIG="$ROOT/agents.toml"
 CLIENT="$("$BIN/orchestra-client" --detect --client "$CLIENT" --repo "$REPO" --config "$CONFIG" --skill "$SKILL")" || exit $?
 if [[ "$CLIENT" == none ]]; then
-  echo "No client found (claude, opencode, codex): starting the TUI only. Plan button: enter a goal or pick a plan file." >&2
+  echo "No client found (claude, vibe, opencode, codex): starting the TUI only. Plan button: enter a goal or pick a plan file." >&2
   exec "$BIN/orchestra-tui" --repo "$REPO" --config "$CONFIG" ${AGENTS:+--agents "$AGENTS"}
 fi
 

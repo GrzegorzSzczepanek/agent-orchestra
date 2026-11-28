@@ -69,7 +69,7 @@ Worker model: `default_model` in `agents.toml` (default `deepseek/deepseek-v4.1-
 
 Claude is the default, not a requirement. Everything has a fallback, and everything can be changed in the TUI.
 
-**Controlling client.** `orch` picks the first client it finds (`claude`, `opencode`, `codex`) or the one you name with `--client`. The same `orchestra` MCP server and the same task-splitting instructions are attached to each of them, only the wiring differs. If none is installed, `orch` does not fail: it opens the TUI alone, and the **▶ Plan** button (F7) takes a goal, which the planner role splits into tasks, or a plan file that you wrote yourself (`orchestra init-plan` writes a template).
+**Controlling client.** `orch` picks the first client it finds (`claude`, `vibe`, `opencode`, `codex`) or the one you name with `--client` (e.g. `orch --client vibe`). The same `orchestra` MCP server and the same task-splitting instructions are attached to each of them, only the wiring differs. If none is installed, `orch` does not fail: it opens the TUI alone, and the **▶ Plan** button (F7) takes a goal, which the planner role splits into tasks, or a plan file that you wrote yourself (`orchestra init-plan` writes a template).
 
 **Roles with a fallback.** `planner`, `reviewer` and `implementer` point at agents in `agents.toml`. If the configured agent is not installed, the role moves to the first available one (planners and reviewers prefer a `strong` tier, workers a `cheap` tier, then the order of `fallback_order`). The bar under the toolbar shows who does what, and `*` marks a change from `agents.toml`. **⚙ Roles** (F8) lets you pick any agent for each role and set its model, and `orchestra roles` does the same from the shell. The choice is saved in `.orchestra/roles.json` and applies to the next run, including runs started from Claude Code, OpenCode or Codex. A weaker planner splits tasks worse, which is the price of not having a strong model.
 
@@ -102,7 +102,7 @@ implementer = "mycli"
 
 ## Interface
 
-Everything is visible at once, and every action has both a button and a function key (the text shortcuts `/hint`, `/detail`, `/cancel` and `/msg` exist, but you do not need them).
+Everything is visible at once, and every action has both a button and a function key (the text shortcuts `/hint`, `/detail`, `/cancel` and `/msg` exist, but you do not need them). The agent table shows **where** each agent works (worktree or directory) and **goal / prompt** — the first line of what it is doing right now — next to status and tokens.
 
 | Button | Key | What it does |
 | --- | --- | --- |
@@ -177,7 +177,7 @@ orchestra init-plan [plan.json]                a template for splitting tasks yo
 orchestra watch [--repo .]                     live view of runs (read only)
 orchestra-tui --repo . --agents commandcode    TUI (--demo shows mock agents)
 orchestra-mcp                                  MCP server (stdio)
-orch [DIR] [--client auto|claude|opencode|codex|none] [--agents a,b] [--no-watch]   client + TUI in one window
+orch [DIR] [--client auto|claude|vibe|opencode|codex|none] [--agents a,b] [--no-watch]   client + TUI in one window
 scripts/go.sh "goal" [--claude] [--plan-only]  plan and run in one command, without Claude Code
 ```
 

@@ -9,12 +9,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CLIENTS = ("claude", "opencode", "codex")  # autodetection order
+CLIENTS = ("claude", "vibe", "opencode", "codex")  # autodetection order
 NONE = "none"
 TOOLS = ("delegate", "run_plan", "run_status", "post_message", "read_inbox", "list_agents")
 INTRO = ("You have the orchestra MCP server (workers on cheaper models). For hard tasks that can be split, "
@@ -77,6 +78,16 @@ def build_launch(client: str, repo: str | Path, config: str | Path, skill: str, 
                        "-c", "mcp_servers.orchestra.args=[]", "-c", f"mcp_servers.orchestra.env={{{env}}}",
                        # without this Codex asks for approval on every run_plan and run_status call
                        "-c", 'mcp_servers.orchestra.default_tools_approval_mode="approve"', *extra, first])
+    if client == "vibe":
+        # Vibe registers MCP servers in ~/.vibe/config.toml via `vibe mcp add` (non-interactive from the shell).
+        # We wrap in bash: register the orchestra server (idempotent), then start vibe with the instructions
+        # as the first prompt (vibe has no --append-system-prompt flag).
+        server = _server_cmd()
+        env_pairs = " ".join(f"--env {k}={shlex.quote(v)}" for k, v in _server_env(repo, config).items())
+        first = "Do nothing yet, confirm in one sentence. Remember these instructions for the next tasks:\n\n" + instructions
+        script = (f'vibe mcp add orchestra --transport stdio --command {shlex.quote(server)} {env_pairs} 2>/dev/null || true; '
+                  f'exec vibe {shlex.quote(first)} "$@"')
+        return Launch(["bash", "-c", script, "vibe", *extra])
     raise ValueError(f"Unknown client: {client}")
 
 
@@ -85,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(
         prog="orchestra-client", formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Start a coding client (claude, opencode, codex) wired to the orchestra MCP server.\n"
+        description="Start a coding client (claude, vibe, opencode, codex) wired to the orchestra MCP server.\n"
                     "Usually called by the `orch` launcher.",
         epilog="Examples:\n"
                "  orchestra-client --detect --config agents.toml --skill SKILL.md\n"
