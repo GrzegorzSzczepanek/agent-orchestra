@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from orchestra.config import load_config
+from orchestra.config import load_config, save_overrides
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -60,3 +60,28 @@ def test_skills_symlink():
     assert (ROOT / ".claude" / "skills").is_symlink()
     assert (ROOT / ".claude/skills/delegate-simple-tasks/SKILL.md").exists()
     assert (ROOT / "CLAUDE.md").read_text().strip() == "@AGENTS.md"
+
+
+def test_worker_pool_and_difficulty(tmp_path, monkeypatch):
+    import sys
+    from orchestra.config import Config, AgentConfig
+    py = sys.executable  # an actually available binary
+    a = AgentConfig(name="cmd", headless=(py, "-c", "pass", "{task}"), tier="cheap")
+    b = AgentConfig(name="vibe", headless=(py, "-c", "pass", "{task}"), tier="cheap")
+    c = AgentConfig(name="claude", headless=(py, "-c", "pass", "{task}"), tier="strong")
+    cfg = Config(agents={"cmd": a, "vibe": b, "claude": c},
+                 roles={"planner": "claude", "reviewer": "claude", "implementer": "cmd"},
+                 worker_pool=("cmd", "vibe"))
+    assert cfg.workers() == ["cmd", "vibe"]
+    assert cfg.worker_for_difficulty("easy") == "cmd"
+    assert cfg.worker_for_difficulty("medium") == "vibe"
+    assert cfg.worker_for_difficulty("hard") == "claude"
+    # without pool: single implementer
+    cfg2 = Config(agents={"cmd": a}, roles={"implementer": "cmd"}, fallback_order=("cmd",))
+    assert cfg2.workers() == ["cmd"]
+    assert cfg2.worker_for_difficulty("medium") == "cmd"
+    # save and reload workers
+    save_overrides(tmp_path, workers=["cmd", "vibe"])
+    cfg3 = Config(agents={"cmd": a, "vibe": b}, roles={"implementer": "cmd"})
+    cfg3.reload_overrides(tmp_path)
+    assert cfg3.worker_pool == ("cmd", "vibe")

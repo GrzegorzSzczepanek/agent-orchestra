@@ -18,7 +18,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, DirectoryTree, Footer, Header, Input, Label, RichLog, Select, Static, TextArea
+from textual.widgets import Button, Checkbox, DataTable, DirectoryTree, Footer, Header, Input, Label, RichLog, Select, Static, TextArea
 
 from .config import ROLE_NAMES, Config, save_overrides
 from .controller import AgentSpec, Controller, orchestra_mcp_server
@@ -290,14 +290,16 @@ class ConfirmScreen(ModalScreen[bool]):
         self.dismiss(False)
 
 
-class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str]] | None]):
-    """Choose which agent plays the planner, reviewer and implementer roles, and an agent's model."""
+class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str], list[str]] | None]):
+    """Choose which agent plays the planner, reviewer and implementer roles, an agent's model, and the worker pool."""
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
     DEFAULT_CSS = """
     RolesScreen { align: center middle; }
     #roles-box { width: 74; height: auto; max-height: 95%; border: thick $primary; background: $surface; padding: 1 2; }
     #roles-box Button { margin-top: 1; width: 100%; }
+    #roles-box Checkbox { margin: 0; }
+    .worker-row { height: auto; }
     """
     LABEL = {"planner": "planner (writes the plan)", "reviewer": "reviewer (judges the diff)", "implementer": "implementer (worker)"}
 
@@ -314,6 +316,11 @@ class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str]] | None]):
             for role in ROLE_NAMES:
                 yield Label(self.LABEL[role])
                 yield Select(self._options(), value=self.cfg.role_name(role), allow_blank=False, id=f"role-{role}")
+            yield Label("Parallel workers (checked agents run tasks; easy->first, medium->second, hard->planner)")
+            pool = set(self.cfg.worker_pool) or {self.cfg.role_name("implementer")}
+            for n, a in self.cfg.agents.items():
+                if a.headless:
+                    yield Checkbox(f"{n} [{a.tier}]", value=n in pool, id=f"worker-{n}", classes="worker-row")
             yield Label("Model of the selected agent (empty: default)")
             first = self.cfg.role_name("implementer")
             yield Select(self._options(), value=first if first in self.cfg.agents else next(iter(self.cfg.agents)),
@@ -331,10 +338,11 @@ class RolesScreen(ModalScreen[tuple[dict[str, str], dict[str, str]] | None]):
     @on(Button.Pressed, "#roles-ok")
     def ok(self) -> None:
         roles = {r: str(self.query_one(f"#role-{r}", Select).value) for r in ROLE_NAMES}
+        workers = [str(c.id).removeprefix("worker-") for c in self.query("Checkbox") if c.value]
         agent = str(self.query_one("#model-agent", Select).value)
         model = self.query_one("#model-value", Input).value.strip()
         current = self.cfg.agents[agent].resolve_model()
-        self.dismiss((roles, {agent: model} if model != current else {}))
+        self.dismiss((roles, {agent: model} if model != current else {}, workers))
 
     @on(Button.Pressed, "#roles-cancel")
     def cancel_button(self) -> None:
@@ -551,6 +559,9 @@ class OrchestraApp(App[None]):
             info = self.config.role_info(role)
             model = self.config.agents[info.effective].resolve_model() if info.effective in self.config.agents else ""
             parts.append(f"{role}: {info.effective or '?'}{f' [{model}]' if model and role == 'implementer' else ''}{' *' if info.changed else ''}")
+        workers = self.config.workers()
+        if len(workers) > 1:
+            parts.append("workers: " + ",".join(workers) + " (parallel)")
         self._rolebar.update("Roles: " + " | ".join(parts) + "   (* = changed, F8)")
 
     async def on_unmount(self) -> None:
@@ -847,11 +858,11 @@ class OrchestraApp(App[None]):
             return
         self.push_screen(RolesScreen(self.config), callback=self._roles_chosen)
 
-    def _roles_chosen(self, choice: tuple[dict[str, str], dict[str, str]] | None) -> None:
+    def _roles_chosen(self, choice: tuple[dict[str, str], dict[str, str], list[str]] | None) -> None:
         if choice is None or self.config is None or self.repo is None:
             return
-        roles, models = choice
-        save_overrides(self.repo, roles=roles, models=models)
+        roles, models, workers = choice
+        save_overrides(self.repo, roles=roles, models=models, workers=workers)
         self.refresh_roles()
         self.notify("Roles saved. They apply from the next run (also for Claude via MCP).")
 

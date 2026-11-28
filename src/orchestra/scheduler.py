@@ -278,7 +278,8 @@ class Scheduler:
         out = TaskOutcome(id=task.id, status="failed")
         self._log("task_start", {"task_id": task.id, "difficulty": task.difficulty})
         executor = self._executor or self._default_executor
-        cheap, strong = self._worker(), self._strong()
+        cheap = self.config.worker_for_difficulty(task.difficulty) if not self.opt.worker else self._worker()
+        strong = self._strong()
         escalated = False
         tier_strong = task.difficulty == "hard" and self.opt.hard_to_strong and bool(strong)
         tier_failures = 0

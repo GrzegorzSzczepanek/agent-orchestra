@@ -98,6 +98,7 @@ class Config:
     test_env_passthrough: tuple[str, ...] = ()
     role_overrides: dict[str, str] = field(default_factory=dict)  # user choice, for example from the TUI
     model_overrides: dict[str, str] = field(default_factory=dict)  # agent -> model, for example from the TUI
+    worker_pool: tuple[str, ...] = ()  # multiple workers used in parallel / per difficulty; empty = single implementer
     _base_agents: dict[str, AgentConfig] | None = field(default=None, repr=False, compare=False)
 
     def available(self, name: str) -> bool:
@@ -131,13 +132,35 @@ class Config:
             raise KeyError(f"Role {role} has no agent: add one in agents.toml or choose one in the TUI (Role button)")
         return self.agents[name]
 
+    def workers(self) -> list[str]:
+        """Agents that can run tasks: the worker pool if set, otherwise the single implementer."""
+        pool = [n for n in self.worker_pool if n in self.agents and self.available(n)]
+        if pool:
+            return pool
+        name = self.role_name("implementer")
+        return [name] if name in self.agents else []
+
+    def worker_for_difficulty(self, difficulty: str) -> str:
+        """Pick a worker from the pool: easy -> first (cheapest), medium -> second, hard -> strong role."""
+        pool = self.workers()
+        if not pool:
+            return self.role_name("implementer")
+        if difficulty == "hard":
+            return self.role_name("planner")  # strong model for hard tasks
+        if difficulty == "medium" and len(pool) > 1:
+            return pool[1]
+        return pool[0]
+
     def reload_overrides(self, repo: str | Path) -> None:
         """Load <repo>/.orchestra/roles.json (written by the TUI or `orchestra roles`)."""
         if self._base_agents is None:
             self._base_agents = dict(self.agents)
-        roles, models = read_overrides(repo)
-        self.role_overrides = {r: a for r, a in roles.items() if a in self._base_agents}
-        self.model_overrides = {a: m for a, m in models.items() if a in self._base_agents}
+        data = _read_overrides_raw(repo)
+        roles, models = data.get("roles", {}), data.get("models", {})
+        self.role_overrides = {r: a for r, a in roles.items() if a in self._base_agents} if isinstance(roles, dict) else {}
+        self.model_overrides = {a: m for a, m in models.items() if a in self._base_agents} if isinstance(models, dict) else {}
+        workers = data.get("workers", [])
+        self.worker_pool = tuple(w for w in workers if w in self._base_agents) if isinstance(workers, list) else ()
         for name, base in self._base_agents.items():
             model = self.model_overrides.get(name)
             # a model chosen by the user wins over the environment variable and default_model
@@ -148,29 +171,42 @@ def overrides_path(repo: str | Path) -> Path:
     return Path(repo) / ".orchestra" / OVERRIDES_FILE
 
 
-def read_overrides(repo: str | Path) -> tuple[dict[str, str], dict[str, str]]:
+def _read_overrides_raw(repo: str | Path) -> dict:
     try:
         data = json.loads(overrides_path(repo).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
-        return {}, {}
+        return {}
+
+
+def read_overrides(repo: str | Path) -> tuple[dict[str, str], dict[str, str]]:
+    data = _read_overrides_raw(repo)
     roles, models = data.get("roles", {}), data.get("models", {})
     ok = isinstance(roles, dict) and isinstance(models, dict)
     return (dict(roles), dict(models)) if ok else ({}, {})
 
 
-def save_overrides(repo: str | Path, *, roles: dict[str, str] | None = None, models: dict[str, str] | None = None) -> None:
-    """Append the choice of roles and models (an empty value deletes the entry)."""
-    cur_roles, cur_models = read_overrides(repo)
+def save_overrides(repo: str | Path, *, roles: dict[str, str] | None = None, models: dict[str, str] | None = None,
+                   workers: list[str] | None = None) -> None:
+    """Append the choice of roles, models and the worker pool (an empty value deletes the entry)."""
+    data = _read_overrides_raw(repo)
+    cur_roles, cur_models = data.get("roles", {}), data.get("models", {})
+    if not isinstance(cur_roles, dict):
+        cur_roles = {}
+    if not isinstance(cur_models, dict):
+        cur_models = {}
     for target, new in ((cur_roles, roles), (cur_models, models)):
         for key, value in (new or {}).items():
             if value:
                 target[key] = value
             else:
                 target.pop(key, None)
+    if workers is not None:
+        data["workers"] = [w for w in workers if w]
+    data["roles"], data["models"] = cur_roles, cur_models
     path = overrides_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"roles": cur_roles, "models": cur_models}, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8")
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def user_config_paths(repo: str | Path | None = None) -> list[Path]:
