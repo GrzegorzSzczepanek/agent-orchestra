@@ -83,6 +83,32 @@ def normalize_usage(raw: Mapping[str, Any] | None) -> dict[str, int]:
     }
 
 
+def turn_usage(line: str) -> dict[str, int] | None:
+    """Normalized usage from a `turn_end` event frame; None for any other line or frame."""
+    line = line.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        frame = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(frame, dict) or frame.get("type") != "event":
+        return None
+    ev = frame.get("event")
+    if not isinstance(ev, dict) or ev.get("type") != "turn_end":
+        return None
+    usage = ev.get("usage")
+    return normalize_usage(usage if isinstance(usage, dict) else None)
+
+
+def fresh_tokens(usage: Mapping[str, int]) -> int:
+    """Fresh tokens of one turn: tokens_in without cache_read (never below 0) plus tokens_out."""
+    tokens_in = usage.get("tokens_in", 0)
+    cache_read = usage.get("cache_read", 0)
+    tokens_out = usage.get("tokens_out", 0)
+    return max(tokens_in - cache_read, 0) + tokens_out
+
+
 def parse_headless_output(stdout: str) -> HeadlessResult:
     """Tolerant NDJSON parser: ignores unknown frames, only counts bad lines."""
     res = HeadlessResult()
