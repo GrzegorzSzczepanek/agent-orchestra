@@ -36,6 +36,10 @@ class IdleTimeout(asyncio.TimeoutError):
     """The process printed nothing for `idle_timeout` seconds (a stalled worker) and was killed."""
 
 
+class StopWorker(Exception):
+    """on_line asked to stop the worker (for example a token limit was reached); run() kills the process and re-raises."""
+
+
 async def run(argv: list[str], cwd: str | Path, timeout: float | None = 60,
               on_line: Callable[[str], None] | None = None,
               env: Mapping[str, str] | None = None,
@@ -66,6 +70,8 @@ async def run(argv: list[str], cwd: str | Path, timeout: float | None = 60,
             if on_line is not None:
                 try:
                     on_line(line.rstrip("\n"))
+                except StopWorker:
+                    raise
                 except Exception:  # noqa: BLE001 - a preview error must not kill the worker
                     pass
         return "".join(chunks)
@@ -104,6 +110,10 @@ async def run(argv: list[str], cwd: str | Path, timeout: float | None = 60,
         else:
             main.cancel()
             raise asyncio.TimeoutError
+    except StopWorker:
+        proc.kill()
+        await proc.wait()
+        raise
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
