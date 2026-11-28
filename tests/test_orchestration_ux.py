@@ -302,3 +302,11 @@ async def test_run_plan_with_reviewer_round_is_visible_in_inbox(git_repo: Path, 
     msgs = store.events(agent="inbox", kind="message")
     assert [(e.payload["from"], e.payload["to"], e.payload["body"]) for e in msgs] == [("reviewer", "implementer:a", "APPROVE")]
     assert "reviewer" in fmt_event(msgs[0]).plain
+
+
+def test_plan_rewrites_venv_test_cmd():
+    from orchestra.plan import Plan
+
+    plan = Plan.model_validate({"goal": "g", "tasks": [
+        {"id": "a", "description": "d", "acceptance": ["x"], "test_cmd": ".venv/bin/pytest -q tests/"}]})
+    assert plan.tasks[0].test_cmd == "python3 -m pytest -q tests/"

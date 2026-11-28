@@ -6,11 +6,11 @@
       "description": "W scheduler.py dodaj obsluge statusu 'rate_limited' z wykładniczym backoffem: przy exit code 5 (rate_limited) z cmd, czekaj 30s, 60s, 120s (max 3 retry) zanim uznasz to za failure. Loguj kazda probe jako task_attempt z polem 'backoff_s'. Nie traktuj rate_limited jako FATAL - to tymczasowy problem. Pliki: src/orchestra/scheduler.py, src/orchestra/commandcode.py (dodaj stala RATE_LIMITED=5 i helper is_rate_limited(status)).",
       "files": ["src/orchestra/scheduler.py", "src/orchestra/commandcode.py", "tests/test_scheduler.py"],
       "acceptance": [
-        "test_cmd passes: .venv/bin/pytest -q tests/test_scheduler.py",
+        "test_cmd passes: python3 -m pytest -q tests/test_scheduler.py",
         "Nowy test: rate_limited wywoluje retry z backoffem zamiast od razu failure",
         "Po 3 nieudanych retry z backoffem task dostaje status failed z info o rate_limit"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/test_scheduler.py tests/test_commandcode.py",
+      "test_cmd": "python3 -m pytest -q tests/test_scheduler.py tests/test_commandcode.py",
       "cwd": "",
       "difficulty": "medium",
       "depends_on": [],
@@ -21,12 +21,12 @@
       "description": "Gdy worker commandcode dostanie rate_limited (exit 5) mimo backoffow, scheduler powinien automatycznie sprobowac kolejnego dostepnego cheap agenta (vibe/mistral) z listy fallback_order. Dodaj w RunOptions pole 'worker_fallback: bool = True' i w _run_task: przy rate_limited po wyczerpaniu retry, iteruj po kolejnych agentach z config._candidates('implementer') i sprobuj z nastepnym. Loguj event 'worker_fallback' z {from, to, reason}. Pliki: src/orchestra/scheduler.py, src/orchestra/config.py (dodaj metode candidates_for_role publiczna), tests/test_scheduler.py.",
       "files": ["src/orchestra/scheduler.py", "src/orchestra/config.py", "tests/test_scheduler.py", "tests/test_config.py"],
       "acceptance": [
-        "test_cmd passes: .venv/bin/pytest -q tests/test_scheduler.py tests/test_config.py",
+        "test_cmd passes: python3 -m pytest -q tests/test_scheduler.py tests/test_config.py",
         "Nowy test: rate_limited na commandcode przelacza na vibe jako kolejny worker",
         "Event worker_fallback jest w logu z poprawnymi polami from/to/reason",
         "Gdy wszystkie cheap agenty sa rate_limited, task leci do strong (eskalacja) jak dotychczas"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/test_scheduler.py tests/test_config.py",
+      "test_cmd": "python3 -m pytest -q tests/test_scheduler.py tests/test_config.py",
       "cwd": "",
       "difficulty": "medium",
       "depends_on": ["rate-limit-backoff"],
@@ -37,12 +37,12 @@
       "description": "Rozszerz PlanTask o opcjonalne pole 'worker' (nazwa agenta z agents.toml) i 'model' (konkretny model). W scheduler.py: difficulty easy -> domyslny cheap worker (commandcode), medium -> vibe z mistral-medium, hard -> strong (claude/vibe z mistral-large). Jesli task ma jawne pole worker/model, uzyj go. Zaktualizuj plan.py (dodaj pola), scheduler.py (wybór workera per task), tui.py (pokaz worker+model w wierszu taska). Pliki: src/orchestra/plan.py, src/orchestra/scheduler.py, src/orchestra/tui.py, tests/test_scheduler.py, tests/test_tui.py.",
       "files": ["src/orchestra/plan.py", "src/orchestra/scheduler.py", "src/orchestra/tui.py", "tests/test_scheduler.py", "tests/test_tui.py"],
       "acceptance": [
-        "test_cmd passes: .venv/bin/pytest -q tests/",
+        "test_cmd passes: python3 -m pytest -q tests/",
         "PlanTask przyjmuje opcjonalne pola worker i model (walidacja w plan.py)",
         "Scheduler wybiera workera per task: easy->cheap default, medium->vibe, hard->strong (lub jawne worker/model z taska)",
         "TUI pokazuje worker i model w wierszu taska (np. 'task-1 [vibe/mistral-medium]')"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/",
+      "test_cmd": "python3 -m pytest -q tests/",
       "cwd": "",
       "difficulty": "hard",
       "depends_on": ["worker-fallback-on-rate-limit"],
@@ -53,11 +53,11 @@
       "description": "W TUI wiersze taskow (task:*) pokazuj tylko id i status. Dodaj krotki opis (pierwsze 40 znakow description z PlanTask) w osobnej kolumnie lub jako tooltip. Dodaj tez kolumne 'worker' pokazujaca jaki agent/model aktualnie pracuje nad zadaniem. Pliki: src/orchestra/tui.py, src/orchestra/progress.py (RunView/TaskView - dodaj description i worker), tests/test_tui.py.",
       "files": ["src/orchestra/tui.py", "src/orchestra/progress.py", "tests/test_tui.py"],
       "acceptance": [
-        "test_cmd passes: .venv/bin/pytest -q tests/test_tui.py",
+        "test_cmd passes: python3 -m pytest -q tests/test_tui.py",
         "Wiersz taska pokazuje opis (skrocony) i aktualnego workera",
         "Po wybraniu taska w logu widac pelny opis zadania jako naglowek"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/test_tui.py",
+      "test_cmd": "python3 -m pytest -q tests/test_tui.py",
       "cwd": "",
       "difficulty": "easy",
       "depends_on": ["multi-model-per-difficulty"],
@@ -68,11 +68,11 @@
       "description": "W doctor.py dodaj sekcje 'commandcode health' ktora sprawdza: czy cmd login dziala, czy sa credits (probuje krotki request), czy nie ma rate limit. Pokazuje zielony/zolty/czerwony status z opisem co zrobic. Dodaj tez krotki opis rate_limited w sekcji rozwiazywania problemow. Pliki: src/orchestra/doctor.py, tests/test_doctor.py.",
       "files": ["src/orchestra/doctor.py", "tests/test_doctor.py"],
       "acceptance": [
-        "test_cmd passes: .venv/bin/pytest -q tests/test_doctor.py",
+        "test_cmd passes: python3 -m pytest -q tests/test_doctor.py",
         "orchestra doctor pokazuje sekcje commandcode health z statusem",
         "W README.md i README.pl.md krotka sekcja 'Command Code rate limits' z linkiem do tej diagnostyki"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/test_doctor.py",
+      "test_cmd": "python3 -m pytest -q tests/test_doctor.py",
       "cwd": "",
       "difficulty": "easy",
       "depends_on": [],
@@ -83,12 +83,12 @@
       "description": "Zaktualizuj README.md i README.pl.md: sekcja 'Multi-model workers' opisujaca jak skonfigurowac rozne modele dla roznych difficulty (easy=commandcode/deepseek, medium=vibe/mistral-medium, hard=strong). Opisz worker fallback przy rate_limited. Opisz orch --client vibe. Dodaj przyklad plan.json z polami worker/model. Pliki: README.md, README.pl.md.",
       "files": ["README.md", "README.pl.md"],
       "acceptance": [
-        "test_cmd passes: .venv/bin/pytest -q tests/test_readme_sync.py",
+        "test_cmd passes: python3 -m pytest -q tests/test_readme_sync.py",
         "README.md ma sekcje 'Multi-model workers' z przykladem konfiguracji",
         "README.pl.md ma odpowiadajaca sekcje po polsku (bez em/en dash!)",
         "Oba README wspominaja o orch --client vibe i fallback przy rate_limited"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/test_readme_sync.py",
+      "test_cmd": "python3 -m pytest -q tests/test_readme_sync.py",
       "cwd": "",
       "difficulty": "easy",
       "depends_on": ["multi-model-per-difficulty", "doctor-cmd-health"],
@@ -99,11 +99,11 @@
       "description": "W ledger.py i ledger_report.py dodaj rozbicie kosztow per model (nie tylko per agent). Grupowanie: agent + model. Pokaz w 'orchestra ledger show' kolumne 'model' obok 'agent'. Pliki: src/orchestra/ledger.py, src/orchestra/ledger_report.py, src/orchestra/store.py (jesli trzeba dodac model do events), tests/test_ledger_report.py.",
       "files": ["src/orchestra/ledger.py", "src/orchestra/ledger_report.py", "src/orchestra/store.py", "tests/test_ledger_report.py"],
       "acceptance": [
-        "test_cmd passes: .venv/bin/pytest -q tests/test_ledger_report.py tests/test_store_mailbox.py",
+        "test_cmd passes: python3 -m pytest -q tests/test_ledger_report.py tests/test_store_mailbox.py",
         "orchestra ledger show pokazuje koszty rozbite per agent+model",
         "Eventy maja opcjonalne pole 'model' w payload"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/test_ledger_report.py tests/test_store_mailbox.py",
+      "test_cmd": "python3 -m pytest -q tests/test_ledger_report.py tests/test_store_mailbox.py",
       "cwd": "",
       "difficulty": "medium",
       "depends_on": ["multi-model-per-difficulty"],
@@ -114,11 +114,11 @@
       "description": "Uruchom pelny zestaw testow i napraw wszystko co sie zepsulo. Upewnij sie ze wszystkie nowe funkcjonalnosci maja testy. Sprawdz czy README sa zsynchronizowane (test_readme_sync). Pliki: wszystkie, ale glownie tests/.",
       "files": ["tests/"],
       "acceptance": [
-        ".venv/bin/pytest -q tests/ przechodzi w calosci (min 218 testow, prawdopodobnie wiecej po nowych)",
+        "python3 -m pytest -q tests/ przechodzi w calosci (min 218 testow, prawdopodobnie wiecej po nowych)",
         "Brak regresji w istniejacych testach",
         "git status pokazuje tylko zamierzone zmiany"
       ],
-      "test_cmd": ".venv/bin/pytest -q tests/",
+      "test_cmd": "python3 -m pytest -q tests/",
       "cwd": "",
       "difficulty": "easy",
       "depends_on": ["rate-limit-backoff", "worker-fallback-on-rate-limit", "multi-model-per-difficulty", "tui-task-details", "doctor-cmd-health", "readme-multi-model", "ledger-per-model"],

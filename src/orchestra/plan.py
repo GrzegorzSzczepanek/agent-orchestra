@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable, Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 Difficulty = Literal["easy", "medium", "hard"]
+_VENV_BIN = re.compile(r"^\s*(?:\./)?\.?venv/bin/(pytest|python3?)\b")
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
 
@@ -51,6 +52,12 @@ class PlanTask(BaseModel):
         except ValueError as exc:
             raise ValueError(f"test_cmd cannot be split by shlex: {exc}") from exc
         return v
+
+    @field_validator("test_cmd")
+    @classmethod
+    def _portable_test_cmd(cls, v: str) -> str:
+        """`.venv/bin/pytest` does not exist in a clean worktree: rewrite to the PATH equivalent."""
+        return _VENV_BIN.sub(lambda m: "python3 -m pytest" if m.group(1) == "pytest" else "python3", v, count=1)
 
     @field_validator("cwd")
     @classmethod
