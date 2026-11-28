@@ -33,6 +33,7 @@ async def test_fake_worker_tests_fail(git_repo: Path):
                          fake_files={TEST: TEST_SRC}, test_cmd=f"{sys.executable} -m pytest -q {TEST}")
     assert res.status == "tests_failed"
     assert res.test_exit_code != 0
+    assert "assert" in res.error  # the test output tail is surfaced, not an empty error
     assert Path(res.worktree).exists()  # keep_worktree is True by default
 
 

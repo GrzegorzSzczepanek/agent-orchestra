@@ -280,3 +280,14 @@ async def test_agent_to_agent_relay_is_capped(store: EventStore, tmp_path: Path)
         app.select_agent("alpha")
         text = log_text(app)
         assert "ping9" in text and "ping10" not in text  # after MAX_RELAY a human has to speak up
+
+
+async def test_plan_dialog_file_input_is_usable(store: EventStore):
+    """The Browse button must not squeeze the plan file field (CSS specificity of `#plan-box Button`)."""
+    from orchestra.tui import PlanScreen
+
+    app = OrchestraApp(store, Controller(store, []), poll_s=0.05)
+    async with app.run_test(size=(120, 36)) as pilot:
+        app.push_screen(PlanScreen("claude", "plan.json"))
+        await pilot.pause()
+        assert app.screen.query_one("#plan-file", Input).size.width >= 40

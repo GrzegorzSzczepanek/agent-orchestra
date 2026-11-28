@@ -227,7 +227,7 @@ def _merge(base: dict, extra: dict) -> dict:
     return out
 
 
-def _resolve_config(path: str | Path) -> Path:
+def resolve_config(path: str | Path) -> Path:
     """The default `agents.toml` is looked up in the cwd, then next to the installed package (any repo works)."""
     p = Path(path)
     if p.is_file() or p.is_absolute() or str(path) != "agents.toml":
@@ -238,7 +238,7 @@ def _resolve_config(path: str | Path) -> Path:
 
 def load_config(path: str | Path = "agents.toml", repo: str | Path | None = None) -> Config:
     """Load agents.toml and merge in the user files (custom agents and models) if they exist."""
-    data = tomllib.loads(_resolve_config(path).read_text(encoding="utf-8"))
+    data = tomllib.loads(resolve_config(path).read_text(encoding="utf-8"))
     for extra in user_config_paths(repo):
         data = _merge(data, tomllib.loads(extra.read_text(encoding="utf-8")))
     agents = {

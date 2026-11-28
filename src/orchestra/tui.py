@@ -402,7 +402,7 @@ class PlanScreen(ModalScreen[tuple[str, str] | None]):
     #plan-box Button { margin-top: 1; width: 100%; }
     #plan-file-row { height: auto; }
     #plan-file { width: 1fr; }
-    #plan-browse { width: auto; min-width: 10; margin-top: 1; }
+    #plan-box #plan-browse { width: auto; min-width: 14; }
     """
 
     def __init__(self, planner: str, default_file: str, repo: Path | None = None):
@@ -1028,13 +1028,13 @@ def main(argv: list[str] | None = None) -> None:
             d.mkdir()
             specs.append(AgentSpec(name, [sys.executable, "-m", "orchestra.testing.mock_agent"], str(d)))
     else:
-        from .config import load_config
+        from .config import load_config, resolve_config
         from .controller import specs_from_config
 
         from .worktree import ensure_local_exclude
 
         ensure_local_exclude(repo)
-        config_path = Path(args.config).resolve()
+        config_path = resolve_config(args.config).resolve()
         config = load_config(config_path, repo=repo)
         names = [n for n in args.agents.split(",") if n]
         if not names:  # by default one session of the implementer agent, if it is installed and speaks ACP

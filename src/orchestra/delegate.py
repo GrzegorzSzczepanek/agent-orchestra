@@ -171,6 +171,7 @@ async def delegate(
             res.test_exit_code, res.test_output = tcode, _tail(mask_secrets(tout + terr))
             if tcode != 0:
                 res.status = "tests_failed"
+                res.error = _tail(mask_secrets(tout.strip() or terr.strip()), 600)  # last lines of the test output, so the failure is visible
         # the test run (and the red check) write bytecode into the worktree; drop it before the diff and the commit
         await remove_byproducts(wt.path)
         res.diff = await diff(wt)
