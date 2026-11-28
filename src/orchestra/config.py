@@ -53,8 +53,8 @@ class AgentConfig:
         env_value = os.environ.get(self.model_env, "").strip() if self.model_env else ""
         return (model or env_value or self.default_model).strip()
 
-    def headless_argv(self, task: str, model: str | None = None) -> list[str]:
-        """Return the headless-mode argv with the task and model substituted."""
+    def headless_argv(self, task: str, model: str | None = None, export_dir: str = "") -> list[str]:
+        """Return the headless-mode argv with the task, model and export dir substituted."""
         if not self.headless:
             raise ValueError(f"Agent {self.name} has no headless command")
         chosen = self.resolve_model(model)
@@ -71,7 +71,12 @@ class AgentConfig:
                 if out and out[-1] in ("--model", "-m"):
                     out.pop()
                 continue
-            out.append(part.replace("{task}", task).replace("{model}", chosen))
+            if part == "{export_dir}" and not export_dir:
+                # no export dir: also drop the preceding --output-dir flag
+                if out and out[-1] == "--output-dir":
+                    out.pop()
+                continue
+            out.append(part.replace("{task}", task).replace("{model}", chosen).replace("{export_dir}", export_dir))
         return out
 
 
