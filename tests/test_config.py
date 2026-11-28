@@ -48,7 +48,13 @@ def test_commandcode_requires_model_with_clear_message(monkeypatch):
     assert "--auto-approve" in argv and "--output" in argv and "json" in argv
     # default model from agents.toml when no model is passed
     argv = cfg.agents["vibe"].headless_argv("t")
-    assert argv[argv.index("--model") + 1] == "mistral-medium-3.5"
+    assert argv[argv.index("--model") + 1] == "mistral-large-4"
+    # the two reasoning levels; vibe-low comes first, so in a pool of both it takes the easy tasks
+    names = list(cfg.agents)
+    assert names.index("vibe-low") < names.index("vibe")
+    for name, level in (("vibe-low", "low"), ("vibe", "medium")):
+        argv = cfg.agents[name].headless_argv("t")
+        assert argv[argv.index("--thinking") + 1] == level
     # an agent without {model} and without default_model gets no --model flag
     from orchestra.config import AgentConfig
 

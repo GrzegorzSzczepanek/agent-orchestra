@@ -67,13 +67,20 @@ price_out_per_mtok = 1.20
 require_model = true
 tier = "cheap"
 
+[agents.vibe-low]
+description = "Mistral Vibe with low reasoning, for easy tasks. In the worker pool put it before `vibe`: easy tasks go to it, medium ones to `vibe` (medium reasoning)."
+headless = ["vibe", "-p", "{task}", "--model", "{model}", "--auto-approve", "--output", "json", "--max-turns", "60", "--thinking", "low"]
+model_env = "ORCHESTRA_VIBE_MODEL"
+default_model = "mistral-large-4"
+tier = "cheap"
+
 [agents.vibe]
 description = "Mistral Vibe CLI (vibe), native ACP and headless mode. Works as both orchestrator (strong tier, mistral-large) and worker (cheap model via --model)."
 acp = ["vibe-acp"]
 # env_passthrough empty: browser sign-in or MISTRAL_API_KEY in ~/.vibe/.env; add ["MISTRAL_API_KEY"] for API billing
-headless = ["vibe", "-p", "{task}", "--model", "{model}", "--auto-approve", "--output", "json", "--max-turns", "60"]
+headless = ["vibe", "-p", "{task}", "--model", "{model}", "--auto-approve", "--output", "json", "--max-turns", "60", "--thinking", "medium"]
 # Model: an alias from the Vibe model catalog (for example mistral-medium-3.5, mistral-large-4).
 # The ORCHESTRA_VIBE_MODEL variable takes precedence over default_model.
 model_env = "ORCHESTRA_VIBE_MODEL"
-default_model = "mistral-medium-3.5"
+default_model = "mistral-large-4"
 tier = "strong"
