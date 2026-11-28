@@ -117,6 +117,8 @@ Pola promptu, wiadomości, wskazówki i celu przyjmują wklejone bloki w wielu l
 
 Każdy wiersz zadania pokazuje też **model**, który je robi (`worker/model`, `⬆` po eskalacji), oraz **czas** bieżącej próby. Worker, który milczy 45 s, dostaje znak `⚠ idle`, a taki, który milczy przez `--idle-timeout` sekund (domyślnie 180, `idle_timeout_s` w `run_plan`, 0 wyłącza), jest zabijany, a zadanie ponawiane lub eskalowane, zamiast blokować slot do twardego timeoutu.
 
+Domyślnie tabela i log runu pokazują tylko bieżący run oraz agentów, którzy teraz działają; **F10** przywraca starsze runy i agentów.
+
 Zaznacz wiersz po lewej, a pole tekstowe zmienia znaczenie: dla agenta to prompt, dla zadania to wskazówka (podpowiedź pod logiem mówi, co się stanie).
 
 Gdy próba workera nie przechodzi testów, widać przyczynę, a nie tylko status:

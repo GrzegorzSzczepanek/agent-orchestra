@@ -312,3 +312,25 @@ async def test_task_rows_show_model_and_idle_warning(store: EventStore):
         app._tasks_view["task:a"].attempt_started = now - 120  # silent for two minutes
         app._tick_tasks()
         assert "idle" in t.get_cell("task:a", "time") and "⚠" in t.get_cell("task:a", "time")
+
+
+async def test_default_view_hides_old_runs_and_agents_f10_shows_them(store: EventStore):
+    for rid, tid in (("old1", "a"), ("new1", "b")):
+        store.add_event("scheduler", "run_start", {
+            "run_id": rid, "goal": "g", "tasks": 1, "parallel": 1, "integration_branch": f"orchestra/run-{rid}",
+            "plan": [{"id": tid, "difficulty": "easy", "depends_on": [], "description": "d"}]})
+    store.add_event("ghost", "session_end", {})
+    app = OrchestraApp(store, Controller(store, []), poll_s=0.05)
+    async with app.run_test(size=(140, 36)) as pilot:
+        await wait_for(pilot, lambda: "task:b" in app._status)
+        await pilot.pause()
+        table = app.query_one("#agents", DataTable)
+        assert "ghost" not in table.rows and "task:a" not in table.rows
+        assert app.selected == "scheduler"
+        assert "new1" in log_text(app) and "old1" not in log_text(app)
+        await pilot.press("f10")
+        await pilot.pause()
+        assert "ghost" in table.rows and "old1" in log_text(app)
+        await pilot.press("f10")
+        await pilot.pause()
+        assert "ghost" not in table.rows and "old1" not in log_text(app)

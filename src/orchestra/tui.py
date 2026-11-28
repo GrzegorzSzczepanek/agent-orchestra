@@ -36,6 +36,7 @@ ROW_LABEL = {"scheduler": "▶ task run", "inbox": "✉ messages"}
 TASK_STATUS = {"pending": "○ pending", "running": "● working", "done": "✓ done", "failed": "✗ failed",
                "blocked": "⊘ blocked", "skipped": "– skipped", "over_budget": "$ budget"}
 IDLE_WARN_S = 45  # a running worker silent this long gets a warning in the table (the watchdog kills it later)
+RECENT_S = 600  # without history (F10) an agent that is not live stays listed only this long after its last event
 MAX_RELAY = 10  # this many agent->agent messages in a row are relayed before waiting for a human
 # Key bindings show in the footer, so labels are short and also fit a narrow (tmux) pane.
 BUTTONS = (("b-new", "＋ Agent"), ("b-plan", "▶ Plan"), ("b-msg", "✉ Msg"), ("b-hint", "✎ Hint"),
@@ -492,6 +493,7 @@ class OrchestraApp(App[None]):
         Binding("f8", "roles", "Roles"),
         Binding("f2", "toggle_diff", "Diff"),
         Binding("f9", "toggle_full_log", "Full log"),
+        Binding("f10", "toggle_history", "History"),
         Binding("ctrl+q", "quit", "Quit"),
     ]
 
@@ -502,6 +504,9 @@ class OrchestraApp(App[None]):
         self.config, self.repo, self.config_path = config, repo, config_path
         self.selected = ""
         self.compact = True  # F9 switches to the full log (reasoning, raw tool output, full paths)
+        self.history = False  # F10 also shows old runs and agents that are no longer around
+        self._seen: dict[str, float] = {}  # agent -> time of its last event
+        self._shown: set[str] = set()  # agent rows currently in the table
         self._last_id = 0
         self._status: dict[str, str] = {}
         self._where: dict[str, str] = {}   # agent -> cwd/worktree from session_start
@@ -584,11 +589,50 @@ class OrchestraApp(App[None]):
 
     # --- which row sees which events ---
     def _belongs(self, ev, sel: str) -> bool:
+        if sel == "scheduler" and not self.history:
+            return ev.agent == sel and self._in_current_run(ev)
         if sel.startswith("task:"):
             tid = sel[5:]
+            if ev.agent == sel and not self.history and ev.payload.get("run_id") not in (None, self._task_run):
+                return False
             return ev.agent == sel or (ev.kind in TASK_KINDS and ev.payload.get("task_id") == tid
                                        and ev.payload.get("run_id") == self._task_run)
         return ev.agent == sel
+
+    def _in_current_run(self, ev) -> bool:
+        run = self._latest_run()
+        if run is None:
+            return True
+        if rid := ev.payload.get("run_id"):
+            return rid == run.run_id
+        return ev.ts >= run.started - 60  # plan_* events come just before the run and carry no run_id
+
+    def _visible(self, agent: str) -> bool:
+        if self.history or agent in ROW_LABEL:
+            return True
+        if self.controller is not None and agent in self.controller.specs:
+            return True
+        return self._status.get(agent) != "stopped" and time.time() - self._seen.get(agent, 0) < RECENT_S
+
+    def _sync_rows(self) -> None:
+        """Add and remove agent rows (not task rows) according to the current/history view."""
+        for agent in [a for a in self._status if not a.startswith("task:")]:
+            show = self._visible(agent)
+            if show and agent not in self._shown:
+                self._table.add_row(ROW_LABEL.get(agent, agent), "", "", "", "0", "0", "0.00", "", "", key=agent)
+                self._shown.add(agent)
+            elif not show and agent in self._shown:
+                self._table.remove_row(agent)
+                self._shown.discard(agent)
+
+    def action_toggle_history(self) -> None:
+        self.history = not self.history
+        self._sync_rows()
+        self._update_totals()
+        if self.selected:
+            self.select_agent(self.selected if self.selected in self._shown or self.selected.startswith("task:")
+                              else "scheduler" if "scheduler" in self._shown else "")
+        self.notify("History: all runs and agents" if self.history else "Current run only (F10 shows history)")
 
     # --- event log polling ---
     def poll(self) -> None:
@@ -603,9 +647,8 @@ class OrchestraApp(App[None]):
                     run_changed = True
                 if ev.agent.startswith(HIDDEN_PREFIXES):
                     continue
-                if ev.agent not in self._status:
-                    self._status[ev.agent] = ""
-                    table.add_row(ROW_LABEL.get(ev.agent, ev.agent), "", "", "", "0", "0", "0.00", "", "", key=ev.agent)
+                self._status.setdefault(ev.agent, "")
+                self._seen[ev.agent] = ev.ts
                 if ev.kind == "worker_step" and ev.agent.startswith("task:"):
                     self._task_last[ev.agent] = ev.ts
                 self._status[ev.agent] = status_of(ev.kind, self._status[ev.agent])
@@ -614,15 +657,26 @@ class OrchestraApp(App[None]):
                     self._where[ev.agent] = _short_path(ev.payload["cwd"])
                 if ev.kind == "prompt_start" and ev.payload.get("text"):
                     self._goal[ev.agent] = _short_text(ev.payload["text"], 50)
+            previous_run = self._task_run
+            self._sync_rows()
             if run_changed:
                 self._refresh_tasks()
-            if not self.selected and self._status:
-                self.select_agent(next(iter(self._status)))
+            if not self.selected and self._shown:
+                self.select_agent("scheduler" if "scheduler" in self._shown and self._task_run else
+                                  next(a for a in self._status if a in self._shown))
+            elif self.selected == "scheduler" and previous_run != self._task_run and not self.history:
+                self.select_agent("scheduler")  # a new run replaces the log of the previous one
             elif self.selected:
                 for line in render_events([e for e in events if self._belongs(e, self.selected)], self.compact):
                     self._log.write(line)
+        self._sync_rows()  # old rows disappear over time too
+        self._update_totals()
+        self._relay()
+
+    def _update_totals(self) -> None:
+        table = self._table
         for agent, tot in self.store.totals().items():
-            if agent in self._status and not agent.startswith("task:"):
+            if agent in self._shown:
                 table.update_cell(agent, "status", STATUS_ICON.get(self._status[agent], self._status[agent]), update_width=True)
                 table.update_cell(agent, "tin", f"{int(tot['tokens_in'])}", update_width=True)
                 table.update_cell(agent, "tout", f"{int(tot['tokens_out'])}", update_width=True)
@@ -631,12 +685,11 @@ class OrchestraApp(App[None]):
                     table.update_cell(agent, "where", self._where[agent], update_width=True)
                 if agent in self._goal:
                     table.update_cell(agent, "goal", self._goal[agent], update_width=True)
-        self._relay()
 
     def _latest_run(self) -> RunView | None:
         runs = list(build_runs(self._run_events).values())
-        active = [r for r in runs if not r.finished]
-        return (active or runs or [None])[-1]
+        # the newest run: an older one that never logged its end (killed process) must not stay "current" forever
+        return max(runs, key=lambda r: r.started, default=None)
 
     def _refresh_tasks(self) -> None:
         """Task rows of the latest run: state and tokens, visible right after run_plan."""
@@ -700,9 +753,17 @@ class OrchestraApp(App[None]):
         if name.startswith("task:"):
             evs = [e for e in self.store.events(limit=100000) if self._belongs(e, name)]
         else:
-            evs = self.store.events(agent=name, limit=5000)
-        for line in render_events(evs, self.compact):
-            log.write(line)
+            evs = self.store.events(agent=name, limit=100000 if name == "scheduler" else 5000)
+            if name == "scheduler":
+                evs = [e for e in evs if self._belongs(e, name)]
+        days: dict[str, list] = {}
+        for ev in evs:
+            days.setdefault(time.strftime("%d.%m.%Y", time.localtime(ev.ts)), []).append(ev)
+        for day, group in days.items():
+            if day != time.strftime("%d.%m.%Y"):  # older entries show their date, lines only carry the time
+                log.write(f"── {day} ──")
+            for line in render_events(group, self.compact):
+                log.write(line)
         self._update_hint()
 
     def action_toggle_full_log(self) -> None:
