@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from .config import Config
-from .commandcode import summarize_frame
+from .commandcode import fresh_tokens, summarize_frame
 from .delegate import DelegateResult, delegate
 from .plan import Plan, PlanTask
 from .store import EventStore
@@ -41,7 +41,7 @@ class RunOptions:
     escalate: bool = True
     escalate_role: str = "planner"
     hard_to_strong: bool = True  # "hard" tasks go straight to the strong model
-    token_budget: int = 400_000  # tokens (input + output) per task, 0 disables the limit
+    token_budget: int = 400_000  # fresh tokens (input without cache reads + output) per task, 0 disables the limit
     cost_budget_usd: float = 0.0  # cost per task, 0 disables (cost known only when the agent reports it)
     discussion_rounds: int = 0  # 0 to 2 review rounds after green tests
     worker: str = ""  # override for the implementer role
@@ -186,8 +186,13 @@ class Scheduler:
         return log
 
     async def _default_executor(self, task: PlanTask, prompt: str, worker: str, base: str) -> DelegateResult:
+        token_limit = 0
+        if self.opt.token_budget:
+            used = self.store.usage_for_task(self.run_id, task.id)
+            token_limit = max(1, self.opt.token_budget - fresh_tokens(used))
         return await delegate(self.config, self.repo, prompt, test_cmd=task.test_cmd, worker=worker,
                               model=self.opt.model if worker == self._worker() else "", base=base,
+                              token_limit=token_limit,
                               timeout_s=self.opt.timeout_s, idle_timeout_s=self.opt.idle_timeout_s or None,
                               keep_worktree=True, cwd=task.cwd,
                               on_line=self._step_logger(task, worker),
@@ -299,7 +304,7 @@ class Scheduler:
                 out.status, out.error = "skipped", "aborted after a fatal worker error"
                 break
             used = self.store.usage_for_task(self.run_id, task.id)
-            if self.opt.token_budget and used["tokens_in"] + used["tokens_out"] >= self.opt.token_budget:
+            if self.opt.token_budget and fresh_tokens(used) >= self.opt.token_budget:
                 out.status, out.error = "over_budget", f"limit {self.opt.token_budget} tokens per task"
                 break
             if self.opt.cost_budget_usd and used["cost"] >= self.opt.cost_budget_usd:
@@ -367,6 +372,10 @@ class Scheduler:
                 if merge_status == "integration_failed":
                     res.test_output = merge_err[-1500:]
                 attempt.status = status
+
+            if status == "over_budget":
+                out.status, out.error = "over_budget", res.error[:400]
+                break
 
             if status in TASK_FATAL_STATUSES:
                 out.status, out.error = "failed", f"{status}: {res.error}"[:400]
