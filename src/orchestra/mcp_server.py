@@ -104,6 +104,7 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         Each task runs in its own worktree branched from HEAD (uncommitted changes are invisible to workers),
         has to pass its test_cmd gate and only then is merged into the integration branch
         orchestra/run-<id>. Tasks the worker could not solve come back to you (status failed) and you do them.
+        token_budget: per task, counted without cache reads; Command Code is killed mid-attempt when it is used up.
         integration_test_cmd: full project tests (command without a shell, full path to a binary outside git), run
         on the integration branch after every merge. When red, the merge is reverted and the task goes back to the
         worker with the test output. The base must be green or the run does not start. Empty string disables the gate.
