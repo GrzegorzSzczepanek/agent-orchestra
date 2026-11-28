@@ -16,6 +16,7 @@ from .plan import Plan, PlanTask, preflight
 from .agents_io import headless_ask, make_reviewer
 from .progress import build_runs
 from .scheduler import RunOptions, RunReport, Scheduler
+from .staleness import RUNNING
 from .store import EventStore
 from .worktree import ensure_local_exclude
 
@@ -132,8 +133,11 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
                     if opts.discussion_rounds else None)
         sched = Scheduler(cfg, default_repo, store, opts, reviewer=reviewer)
         runs[sched.run_id] = (sched, asyncio.create_task(sched.run(plan)))
-        return {"run_id": sched.run_id, "tasks": [t.id for t in plan.tasks], "order": plan.order(),
-                "next": "call run_status(run_id, wait_s=60) until finished=true"}
+        out: dict[str, Any] = {"run_id": sched.run_id, "tasks": [t.id for t in plan.tasks], "order": plan.order(),
+                               "next": "call run_status(run_id, wait_s=60) until finished=true"}
+        if (message := RUNNING.stale_message()):
+            out["warning"] = message
+        return out
 
     @mcp.tool
     async def run_status(run_id: str, wait_s: float = 0) -> dict[str, Any]:
