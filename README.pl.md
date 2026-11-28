@@ -164,7 +164,7 @@ Realny koszt: pojedyncza próba workera w prawdziwych zadaniach zużywa rzędu 5
 
 ## Konfiguracja i CLI
 
-`agents.toml` opisuje agentów (komenda ACP, komenda headless, `env_passthrough`, model, poziom kosztowy) i role (`planner`, `reviewer`, `implementer`). Wbudowani: Claude Code (przez adapter ACP), Command Code, Codex, Antigravity, OpenCode.
+`agents.toml` opisuje agentów (komenda ACP, komenda headless, `env_passthrough`, model, poziom kosztowy) i role (`planner`, `reviewer`, `implementer`). Wbudowani: Claude Code (przez adapter ACP), Mistral Vibe, Command Code, Codex, Antigravity, OpenCode.
 
 ```
 orchestra doctor [--smoke] [--model ID]        diagnostyka: cmd, logowanie, modele, headless, ACP, inni agenci

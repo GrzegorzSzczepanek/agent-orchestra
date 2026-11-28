@@ -7,9 +7,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_load_repo_config():
     cfg = load_config(ROOT / "agents.toml")
-    assert set(cfg.agents) >= {"claude", "codex", "antigravity", "opencode", "commandcode"}
+    assert set(cfg.agents) >= {"claude", "codex", "antigravity", "opencode", "commandcode", "vibe"}
     assert cfg.roles["implementer"] == "commandcode"  # agent_for_role depends on the installed binaries
     assert cfg.agents["commandcode"].acp == ("cmd", "acp")
+    assert cfg.agents["vibe"].acp == ("vibe", "acp")
+    assert "vibe" in cfg.fallback_order
 
 
 def test_headless_argv_substitution():
@@ -39,6 +41,14 @@ def test_commandcode_requires_model_with_clear_message(monkeypatch):
     argv = cfg.agents["commandcode"].headless_argv("t", "kimi-k2.5")
     assert argv[argv.index("--model") + 1] == "kimi-k2.5"
     assert "--output-format" in argv and "json" in argv
+    # vibe: headless argv with model substitution and auto-approve
+    argv = cfg.agents["vibe"].headless_argv("do X", model="mistral-large-4")
+    assert argv[:3] == ["vibe", "-p", "do X"]
+    assert argv[argv.index("--model") + 1] == "mistral-large-4"
+    assert "--auto-approve" in argv and "--output" in argv and "json" in argv
+    # default model from agents.toml when no model is passed
+    argv = cfg.agents["vibe"].headless_argv("t")
+    assert argv[argv.index("--model") + 1] == "mistral-medium-3.5"
     # an agent without {model} and without default_model gets no --model flag
     from orchestra.config import AgentConfig
 

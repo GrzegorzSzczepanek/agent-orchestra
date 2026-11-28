@@ -166,7 +166,7 @@ Real cost: a single worker attempt on real tasks uses on the order of 50 to 170k
 
 ## Configuration and CLI
 
-`agents.toml` describes the agents (ACP command, headless command, `env_passthrough`, model, cost tier) and roles (`planner`, `reviewer`, `implementer`). Built in: Claude Code (through an ACP adapter), Command Code, Codex, Antigravity, OpenCode.
+`agents.toml` describes the agents (ACP command, headless command, `env_passthrough`, model, cost tier) and roles (`planner`, `reviewer`, `implementer`). Built in: Claude Code (through an ACP adapter), Mistral Vibe, Command Code, Codex, Antigravity, OpenCode.
 
 ```
 orchestra doctor [--smoke] [--model ID]        diagnostics: cmd, login, models, headless, ACP, other agents
