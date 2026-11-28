@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shlex
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -53,6 +54,9 @@ def parse_command_code_output(stdout: str) -> tuple[str, dict[str, Any], str]:
 
 def _tail(text: str, limit: int = 4000) -> str:
     return text if len(text) <= limit else "...\n" + text[-limit:]
+
+
+_LIMIT_STOP = re.compile(r"Stopped:\s*(turn_limit|token_limit|price_limit|deadline)\b")
 
 
 def _missing_test_binary(test_cmd: str, workdir: Path) -> str:
@@ -152,6 +156,8 @@ async def delegate(
             res.usage, res.cost_usd, res.session_id = hr.usage, hr.cost_usd, hr.session_id
             if code != 0:
                 res.status = status_for_exit_code(code)
+                if _LIMIT_STOP.search(out + "\n" + err):  # e.g. vibe exits 3 on "Stopped: turn_limit", not an auth error
+                    res.status = "max_turns"
             elif hr.subtype == "max_turns":
                 res.status = "max_turns"
             elif hr.subtype == "error" or hr.is_error:

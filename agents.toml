@@ -70,7 +70,7 @@ tier = "cheap"
 description = "Mistral Vibe CLI (vibe), native ACP and headless mode. Works as both orchestrator (strong tier, mistral-large) and worker (cheap model via --model)."
 acp = ["vibe-acp"]
 # env_passthrough empty: browser sign-in or MISTRAL_API_KEY in ~/.vibe/.env; add ["MISTRAL_API_KEY"] for API billing
-headless = ["vibe", "-p", "{task}", "--model", "{model}", "--auto-approve", "--output", "json", "--max-turns", "30"]
+headless = ["vibe", "-p", "{task}", "--model", "{model}", "--auto-approve", "--output", "json", "--max-turns", "60"]
 # Model: an alias from the Vibe model catalog (for example mistral-medium-3.5, mistral-large-4).
 # The ORCHESTRA_VIBE_MODEL variable takes precedence over default_model.
 model_env = "ORCHESTRA_VIBE_MODEL"

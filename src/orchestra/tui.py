@@ -468,7 +468,7 @@ class OrchestraApp(App[None]):
     #toolbar { height: 3; }
     #toolbar Button { margin-right: 0; min-width: 0; padding: 0 1; }
     #rolebar { height: 1; color: $text-muted; padding: 0 1; }
-    #side { width: 40%; min-width: 30; max-width: 46; border-right: solid $primary; }
+    #side { width: 50%; min-width: 44; max-width: 72; border-right: solid $primary; }
     #main { width: 1fr; }
     #log, #diff { height: 1fr; }
     #diff { display: none; border-top: solid $secondary; }
@@ -538,8 +538,8 @@ class OrchestraApp(App[None]):
         for b in self.query("#toolbar Button"):
             b.can_focus = False
         table = self._table
-        for key, label in (("agent", "agent / task"), ("where", "where"), ("goal", "goal / prompt"),
-                           ("status", "status"), ("tin", "in"), ("tout", "out"), ("cost", "$")):
+        for key, label in (("agent", "agent / task"), ("status", "status"), ("tin", "in"), ("tout", "out"),
+                           ("cost", "$"), ("where", "where"), ("goal", "goal / prompt")):
             table.add_column(label, key=key)
         msgs = self.store.messages(0, limit=1_000_000)
         self._msg_last = msgs[-1].id if msgs else 0  # old messages are not replayed to agents
@@ -594,7 +594,7 @@ class OrchestraApp(App[None]):
                     continue
                 if ev.agent not in self._status:
                     self._status[ev.agent] = ""
-                    table.add_row(ROW_LABEL.get(ev.agent, ev.agent), "", "", "", "0", "0", "0.00", key=ev.agent)
+                    table.add_row(ROW_LABEL.get(ev.agent, ev.agent), "", "0", "0", "0.00", "", "", key=ev.agent)
                 self._status[ev.agent] = status_of(ev.kind, self._status[ev.agent])
                 # track where the agent works and what it is doing right now
                 if ev.kind == "session_start" and ev.payload.get("cwd"):
@@ -635,11 +635,13 @@ class OrchestraApp(App[None]):
                 table.remove_row(key)
                 del self._status[key]
             self._task_run = run.run_id
+            if "scheduler" in self._status:  # a new run: show its log right away instead of an idle agent
+                table.move_cursor(row=table.get_row_index("scheduler"))
         for t in run.tasks.values():
             key, status = f"task:{t.id}", TASK_STATUS.get(t.status, t.status)
             if key not in self._status:
                 self._status[key] = t.status
-                table.add_row(f"   ▸ {t.id}", "", "", status, str(t.tokens_in), str(t.tokens_out), "-", key=key)
+                table.add_row(f"   ▸ {t.id}", status, str(t.tokens_in), str(t.tokens_out), "-", "", "", key=key)
             else:
                 table.update_cell(key, "status", status + (f" ({t.attempts})" if t.attempts else ""), update_width=True)
                 table.update_cell(key, "tin", str(t.tokens_in), update_width=True)

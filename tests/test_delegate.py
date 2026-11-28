@@ -73,6 +73,14 @@ async def test_worker_nonzero_exit(git_repo: Path, tmp_path: Path):
     assert res.status == "worker_failed" and res.worker_exit_code == 2
 
 
+async def test_vibe_turn_limit_is_not_auth_failed(git_repo: Path, tmp_path: Path):
+    script = tmp_path / "vibe_like.py"
+    script.write_text("import sys; print('Stopped: turn_limit', file=sys.stderr); sys.exit(3)\n")
+    c = cfg(vibe=AgentConfig(name="vibe", headless=(sys.executable, str(script))))
+    res = await delegate(c, git_repo, "x", worker="vibe")
+    assert res.status == "max_turns" and res.worker_exit_code == 3
+
+
 def test_parse_ignores_garbage():
     text, usage, sub = parse_command_code_output("not json\n{broken\n")
     assert usage == {} and sub == ""
