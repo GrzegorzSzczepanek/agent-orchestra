@@ -94,7 +94,7 @@ def test_tool_update_formatting() -> None:
 def test_permission_request_formatting() -> None:
     lines = render_events([ev("permission_request", {"title": "Write file"})])
     assert len(lines) == 1
-    assert str(lines[0]).startswith("? uprawnienie: ")
+    assert str(lines[0]).startswith("? permission: ")
     assert "Write file" in str(lines[0])
 
 
@@ -107,7 +107,7 @@ def test_permission_response_option_id() -> None:
 def test_permission_response_denied_fallback() -> None:
     lines = render_events([ev("permission_response", {})])
     assert len(lines) == 1
-    assert "odmowa" in str(lines[0])
+    assert "denied" in str(lines[0])
 
 
 def test_prompt_end_formatting() -> None:
@@ -124,20 +124,34 @@ def test_session_start_formatting() -> None:
     lines = render_events([ev("session_start", {"cwd": "/tmp/work"}, session="sess-1")])
     assert len(lines) == 1
     text = str(lines[0])
-    assert "sess-1" in text
-    assert "/tmp/work" in text
+    assert "agent" in text  # agent name is shown
+    assert "work" in text  # short cwd (last path component)
+
+
+def test_session_start_worktree_formatting() -> None:
+    wt = "/repo/.orchestra/worktrees/fix-42"
+    lines = render_events([ev("session_start", {"cwd": wt})])
+    assert "wt:fix-42" in str(lines[0])
+
+
+def test_prompt_start_shows_goal() -> None:
+    lines = render_events([ev("prompt_start", {"text": "Fix the login bug in auth.py\n\nDetails..."})])
+    assert len(lines) == 1
+    text = str(lines[0])
+    assert "Fix the login bug" in text
+    assert "Details" not in text  # only the first line, shortened
 
 
 def test_session_end_formatting() -> None:
     lines = render_events([ev("session_end")])
     assert len(lines) == 1
-    assert str(lines[0]) == "○ sesja zakończona"
+    assert str(lines[0]) == "○ session ended"
 
 
 def test_error_formatting() -> None:
     lines = render_events([ev("error", {"error": "boom"})])
     assert len(lines) == 1
-    assert str(lines[0]).startswith("✗ błąd: ")
+    assert str(lines[0]).startswith("✗ error: ")
     assert "boom" in str(lines[0])
 
 

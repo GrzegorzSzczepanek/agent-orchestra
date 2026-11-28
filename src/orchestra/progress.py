@@ -1,4 +1,4 @@
-"""Widok przebiegów (run_plan) zbudowany z logu zdarzeń: wspólny dla narzędzia MCP run_status i `orchestra watch`."""
+"""Run view (run_plan) built from the event log: shared by the MCP run_status tool and `orchestra watch`."""
 
 from __future__ import annotations
 
@@ -15,9 +15,10 @@ class TaskView:
     depends_on: list[str] = field(default_factory=list)
     description: str = ""
     status: str = "pending"  # pending | running | done | failed | blocked | skipped | over_budget
+    error: str = ""  # first error message when failed/blocked
     attempts: int = 0
     worker: str = ""
-    last_attempt: str = ""  # status ostatniej próby workera (ok, tests_failed, ...)
+    last_attempt: str = ""  # status of the worker's last attempt (ok, tests_failed, ...)
     escalated: bool = False
     tokens_in: int = 0
     tokens_out: int = 0
@@ -72,5 +73,6 @@ def build_runs(events: list[Event]) -> dict[str, RunView]:
             case "task_end":
                 t = run.tasks.setdefault(p["task_id"], TaskView(p["task_id"]))
                 t.status, t.ended = p.get("status", "failed"), ev.ts
+                t.error = p.get("error", "") or t.error
                 t.escalated = t.escalated or bool(p.get("escalated"))
     return runs

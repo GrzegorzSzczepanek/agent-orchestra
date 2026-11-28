@@ -67,9 +67,9 @@ Model workera: `default_model` w `agents.toml` (domyślnie `deepseek/deepseek-v4
 
 Claude jest domyślny, ale nie wymagany. Wszystko ma fallback i wszystko da się zmienić w TUI.
 
-**Klient sterujący.** `orch` wybiera pierwszego znalezionego klienta (`claude`, `opencode`, `codex`) albo tego, którego podasz w `--client`. Do każdego podpina ten sam serwer MCP `orchestra` i tę samą instrukcję rozbijania zadań, różni się tylko sposób podłączenia. Gdy nie ma żadnego, `orch` nie kończy się błędem: otwiera samo TUI, a przycisk **▶ Plan** (F7) przyjmuje cel, który rola planner rozbija na zadania, albo plik planu napisany przez Ciebie (szablon zapisze `orchestra init-plan`).
+**Klient sterujący.** `orch` wybiera pierwszego znalezionego klienta (`claude`, `vibe`, `opencode`, `codex`) albo tego, którego podasz w `--client` (np. `orch --client vibe`). Do każdego podpina ten sam serwer MCP `orchestra` i tę samą instrukcję rozbijania zadań, różni się tylko sposób podłączenia. Gdy nie ma żadnego, `orch` nie kończy się błędem: otwiera samo TUI, a przycisk **▶ Plan** (F7) przyjmuje cel, który rola planner rozbija na zadania, albo plik planu napisany przez Ciebie (szablon zapisze `orchestra init-plan`).
 
-**Role z fallbackiem.** `planner`, `reviewer` i `implementer` wskazują agentów z `agents.toml`. Jeśli wskazany agent nie jest zainstalowany, rola przechodzi na pierwszego dostępnego (planner i reviewer wolą poziom `strong`, worker `cheap`, potem kolejność z `fallback_order`). Pasek pod przyciskami pokazuje, kto co robi, a `*` oznacza zmianę względem `agents.toml`. **⚙ Role** (F8) pozwala wybrać dowolnego agenta dla każdej roli i ustawić jego model, to samo robi `orchestra roles` w terminalu. Wybór zapisuje się w `.orchestra/roles.json` i obowiązuje od następnego przebiegu, także tych uruchomionych z Claude Code, OpenCode albo Codex. Słabszy planner gorzej dzieli zadania, taka jest cena braku mocnego modelu.
+**Role z fallbackiem.** `planner`, `reviewer` i `implementer` wskazują agentów z `agents.toml`. Jeśli wskazany agent nie jest zainstalowany, rola przechodzi na pierwszego dostępnego (planner i reviewer wolą poziom `strong`, worker `cheap`, potem kolejność z `fallback_order`). Pasek pod przyciskami pokazuje, kto co robi, a `*` oznacza zmianę względem `agents.toml`. **⚙ Roles** (F8) pozwala wybrać dowolnego agenta dla każdej roli i ustawić jego model, to samo robi `orchestra roles` w terminalu. Wybór zapisuje się w `.orchestra/roles.json` i obowiązuje od następnego przebiegu, także tych uruchomionych z Claude Code, OpenCode albo Codex. Słabszy planner gorzej dzieli zadania, taka jest cena braku mocnego modelu.
 
 ![Pasek ról z fallbackiem i okno Role](docs/tui-roles.png)
 
@@ -100,18 +100,20 @@ implementer = "mycli"
 
 ## Interfejs
 
-Wszystko jest widoczne od razu, a każda akcja ma przycisk i F-klawisz (skróty tekstowe `/hint`, `/detail`, `/cancel`, `/msg` istnieją, ale nie są potrzebne).
+Wszystko jest widoczne od razu, a każda akcja ma przycisk i F-klawisz (skróty tekstowe `/hint`, `/detail`, `/cancel`, `/msg` istnieją, ale nie są potrzebne). Tabela agentów pokazuje **where** (worktree lub katalog, w którym pracuje agent) i **goal / prompt** - pierwszy wiersz tego, co agent robi w tej chwili - obok statusu i tokenów.
 
 | Przycisk | Klawisz | Co robi |
 | --- | --- | --- |
 | ＋ Agent | Ctrl+N | nowa sesja agenta dowolnego typu z `agents.toml`, we własnym worktree |
 | ▶ Plan | F7 | cel dla roli planner albo własny plik planu, działa bez żadnego klienta |
-| ⚙ Role | F8 | który agent i model pełni rolę planner, reviewer, implementer |
-| ✉ Wiadom. | F3 | wiadomość do działającego agenta, dociera jako jego kolejny prompt |
-| ✎ Wskazówka | F4 | tekst dołączany do następnej próby workera wybranego zadania |
+| ⚙ Roles | F8 | który agent i model pełni rolę planner, reviewer, implementer |
+| ✉ Msg | F3 | wiadomość do działającego agenta, dociera jako jego kolejny prompt |
+| ✎ Hint | F4 | tekst dołączany do następnej próby workera wybranego zadania |
 | 🔎 Info | F5 | błąd, `test_cmd`, pełny wynik testów i pliki ostatniej próby |
-| ⛔ Anuluj | F6 | zabija pracujące workery i kończy przebieg (z potwierdzeniem) |
+| ⛔ Cancel | F6 | zabija pracujące workery i kończy przebieg (z potwierdzeniem) |
 | ± Diff | F2 | diff worktree zaznaczonego agenta |
+
+Pola promptu, wiadomości, wskazówki i celu przyjmują wklejone bloki w wielu liniach: Enter wysyła, Ctrl+J dodaje linię.
 
 Zaznacz wiersz po lewej, a pole tekstowe zmienia znaczenie: dla agenta to prompt, dla zadania to wskazówka (podpowiedź pod logiem mówi, co się stanie).
 
@@ -119,7 +121,7 @@ Gdy próba workera nie przechodzi testów, widać przyczynę, a nie tylko status
 
 ![Nieudana próba z wynikiem testów](docs/tui-failure.png)
 
-Rozmowy agentów i uwagi recenzenta są w wierszu `✉ wiadomości`. Nowego agenta dodajesz z listy, bez wpisywania komend:
+Rozmowy agentów i uwagi recenzenta są w wierszu `✉ messages`. Nowego agenta dodajesz z listy, bez wpisywania komend:
 
 ![Rozmowy agentów i okno nowego agenta](docs/tui-new-agent.png)
 
@@ -150,15 +152,25 @@ Zadanie w `run_plan`: `id`, `description`, `files`, `acceptance`, `test_cmd` (ko
 - **Eskalacja:** po 2 kolejnych porażkach taniego workera zadanie dostaje jedną próbę od roli `planner` (w CLI `orchestra run`). W `run_plan` z Claude Code eskalacja jest wyłączona: nieudane zadanie wraca do Claude'a.
 - **Budżet:** limit tokenów (domyślnie 400 tys.) i opcjonalnie kosztu na zadanie, liczone z logu SQLite.
 - **Kontrola test_cmd:** gdy programu z `test_cmd` nie ma w PATH, zadanie zatrzymuje się, zanim worker zużyje tokeny.
+- **Sprawdzenie czerwonego testu:** `test_cmd` zadania musi się wywalić, zanim worker cokolwiek zmieni (`red_check`, domyślnie włączone w `run_plan`). Jeśli test przechodzi od razu, zadanie kończy się jako `red_check_failed` bez ponawiania: jest albo pusty, albo niczego nie sprawdza. W refaktorach ustaw `expect_red` na false. `orchestra run --no-red-check` wyłącza sprawdzenie.
+- **Bramka integracyjna:** `integration_test_cmd` (w CLI: `--integration-test`) uruchamia pełny zestaw testów na gałęzi integracyjnej po każdym scaleniu. Gdy jest czerwony, scalenie jest wycofywane, a zadanie wraca do workera z wynikiem. Gałąź bazowa musi być zielona, inaczej przebieg nie startuje.
+- **Budżet sesji:** `orchestra ledger budget --set 1.0` rozpoczyna sesję z limitem w USD na wydatki workerów. Koszt jest szacowany z tokenów i pól `price_in_per_mtok` oraz `price_out_per_mtok` w `agents.toml` (stawka szczytu, bez rabatu za cache, więc to górna granica). Po osiągnięciu limitu `run_plan` i `delegate` odmawiają startu, a działające zadania kończą się jako `over_budget`. `orchestra ledger budget --check` kończy się kodem 3, gdy limit jest przekroczony.
+- **Rejestr delegacji:** `orchestra ledger add RUN TASK --outcome accepted|fixed|rejected` zapisuje, ile mocny model zużył na specyfikację i recenzję (szacowane jako znaki podzielone przez 4) obok tokenów workera. `orchestra ledger show` wypisuje tabelę i proponowany próg: deleguj, gdy oczekiwany diff jest większy niż średni narzut podzielony przez wskaźnik akceptacji.
 - **Błędy krytyczne** (zła konfiguracja, brak logowania, brak kredytów) kończą zadanie bez ponawiania i zatrzymują resztę przebiegu.
 - **Recenzent:** `review_rounds` 1 do 2 po zielonych testach. Badania nad debatą wieloagentową dają mieszane wyniki i wyższy koszt, więc domyślnie jest wyłączona.
-- **Środowisko:** worker `cmd` dostaje `--yolo`, bo izolacją jest worktree. Nie uruchamiaj go na repozytorium z sekretami, których worker nie powinien widzieć. SDK ACP przekazuje agentom okrojone środowisko, sekrety trzeba wymienić jawnie w `env_passthrough`.
+- **Środowisko:** worker `cmd` dostaje `--yolo`, bo izolacją jest worktree. Nie uruchamiaj go na repozytorium z sekretami, których worker nie powinien widzieć. Agenci (ACP i headless) dostają okrojone środowisko, więc sekrety trzeba wymienić jawnie w `env_passthrough`, a zmienne potrzebne `test_cmd` w `test_env_passthrough` na najwyższym poziomie pliku. Ogranicza to tylko zmienne środowiskowe: worker nadal może czytać pliki dostępne dla Twojego użytkownika, także te w `HOME`. Sekrety w logu zdarzeń są maskowane na tyle, na ile rozpoznają je wzorce, a plik logu może czytać tylko właściciel.
 
 Realny koszt: pojedyncza próba workera w prawdziwych zadaniach zużywa rzędu 50 do 170 tys. tokenów wejścia (głównie kontekst i cache), a stały narzut `cmd -p` to około 15 tys. tokenów. Opłaca się to dla zadań z jasnym testem i 1 do 3 plikami, a nie dla jednolinijkowych poprawek.
 
+## Limity Command Code
+
+`cmd` kończy się kodem 5 (`rate_limited`), gdy trafisz na limit w oknie czasowym, a kodem 10 (`insufficient_credits`), gdy skończy się plan albo kredyty. Żaden z nich nie jest błędem konfiguracji: poczekaj na reset okna (plan Go: 3 USD na 5 h, 6 USD na 7 dni, 10 USD na miesiąc) albo doładuj konto i uruchom zadanie ponownie.
+
+`orchestra doctor` pokazuje oba w sekcji `commandcode health`: zielony oznacza, że login, kredyty i limit są w porządku, żółty oznacza rate limit albo brak weryfikacji, czerwony oznacza brak logowania, brak kredytów albo zepsutą konfigurację, każdy z podpowiedzią, co zrobić. `orchestra doctor --smoke` wysyła jedno krótkie zapytanie, które naprawdę sprawdza login, kredyty i limit; bez niego sekcja zostaje żółta, bo domyślnie doctor nic nie wydaje.
+
 ## Konfiguracja i CLI
 
-`agents.toml` opisuje agentów (komenda ACP, komenda headless, `env_passthrough`, model, poziom kosztowy) i role (`planner`, `reviewer`, `implementer`). Wbudowani: Claude Code (przez adapter ACP), Command Code, Codex, Antigravity, OpenCode.
+`agents.toml` opisuje agentów (komenda ACP, komenda headless, `env_passthrough`, model, poziom kosztowy) i role (`planner`, `reviewer`, `implementer`). Wbudowani: Claude Code (przez adapter ACP), Mistral Vibe, Command Code, Codex, Antigravity, OpenCode.
 
 ```
 orchestra doctor [--smoke] [--model ID]        diagnostyka: cmd, logowanie, modele, headless, ACP, inni agenci
@@ -169,7 +181,7 @@ orchestra init-plan [plan.json]                szablon do ręcznego podziału za
 orchestra watch [--repo .]                     podgląd przebiegów na żywo (tylko odczyt)
 orchestra-tui --repo . --agents commandcode    TUI (--demo pokazuje agenty mock)
 orchestra-mcp                                  serwer MCP (stdio)
-orch [KATALOG] [--client auto|claude|opencode|codex|none] [--agents a,b] [--no-watch]   klient + TUI w jednym oknie
+orch [KATALOG] [--client auto|claude|vibe|opencode|codex|none] [--agents a,b] [--no-watch]   klient + TUI w jednym oknie
 scripts/go.sh "cel" [--claude] [--plan-only]   plan i wykonanie jednym poleceniem, bez Claude Code
 ```
 
