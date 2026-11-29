@@ -200,6 +200,18 @@ class EventStore:
         with self._lock:
             return [dict(r) for r in self._db.execute("SELECT * FROM delegations ORDER BY id")]
 
+    def review_delegation(self, run_id: str, task_id: str, outcome: str, **changes: Any) -> bool:
+        """Sets the review outcome on the run's existing delegation rows, plus the given token/note fields.
+
+        Returns False when no row exists; never inserts.
+        """
+        fields = ("spec_tokens", "review_tokens", "diff_tokens", "note")
+        updates = {"outcome": outcome, **{k: v for k, v in changes.items() if k in fields}}
+        sql = "UPDATE delegations SET " + ", ".join(f"{k} = ?" for k in updates) + " WHERE run_id = ? AND task_id = ?"
+        with self._lock, self._db:
+            cur = self._db.execute(sql, (*updates.values(), run_id, task_id))
+            return cur.rowcount > 0
+
     # --- messages ---
     def post_message(self, from_agent: str, to_agent: str, body: str, thread: str = "") -> int:
         with self._lock, self._db:
