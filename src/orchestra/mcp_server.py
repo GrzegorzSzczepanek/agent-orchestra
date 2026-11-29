@@ -99,7 +99,8 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         """Runs a task plan (DAG) with cheap workers in the background and returns a run_id right away.
 
         Split a hard goal into small tasks, each with `id`, `description` (self-contained),
-        `files`, `acceptance`, `test_cmd` (command without a shell, e.g. "pytest -q tests/test_x.py"),
+        `files`, `spec_files` (spec/test files the planner wrote, relative to the repo root, used only for cost
+        estimation), `acceptance`, `test_cmd` (command without a shell, e.g. "pytest -q tests/test_x.py"),
         `cwd` (repo subdirectory where the worker and test_cmd run, e.g. "code" when the project is not at the root),
         `difficulty` and `depends_on`. Tasks without dependencies run in parallel (parallel 1 to 3).
         Each task runs in its own worktree branched from HEAD (uncommitted changes are invisible to workers),
