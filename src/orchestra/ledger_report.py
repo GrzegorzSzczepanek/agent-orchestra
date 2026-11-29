@@ -10,7 +10,7 @@ MIN_ROWS = 10  # this many delegations are needed for the threshold to be more t
 @dataclass(frozen=True)
 class LedgerRow:
     task_id: str
-    outcome: str  # accepted (no fixes) | fixed (with fixes) | rejected (thrown away, done by hand)
+    outcome: str  # accepted (no fixes) | fixed (with fixes) | rejected (thrown away, done by hand) | pending (recorded, not yet reviewed)
     worker_tokens_in: int
     worker_tokens_out: int
     worker_usd: float
@@ -43,11 +43,18 @@ def format_table(rows: list[LedgerRow]) -> str:
         for r in rows
     ]
     counts = {outcome: 0 for outcome in WEIGHTS}
+    pending = 0
     for r in rows:
-        counts[r.outcome] = counts.get(r.outcome, 0) + 1
+        if r.outcome == "pending":
+            pending += 1
+        else:
+            counts[r.outcome] = counts.get(r.outcome, 0) + 1
+    outcome_cell = f"{counts['accepted']}/{counts['fixed']}/{counts['rejected']}"
+    if pending:
+        outcome_cell += f" (+{pending} pending)"
     total = [
         "TOTAL",
-        f"{counts['accepted']}/{counts['fixed']}/{counts['rejected']}",
+        outcome_cell,
         str(sum(r.worker_tokens_in for r in rows)),
         str(sum(r.worker_tokens_out for r in rows)),
         f"{sum(r.worker_usd for r in rows):.4f}",
@@ -64,13 +71,20 @@ def format_table(rows: list[LedgerRow]) -> str:
 
 
 def proposed_threshold(rows: list[LedgerRow]) -> ThresholdProposal:
-    """Break-even threshold: mean overhead (spec + review) divided by the acceptance rate."""
-    n = len(rows)
-    if n == 0:
+    """Break-even threshold: mean overhead (spec + review) divided by the acceptance rate. Pending rows are ignored."""
+    reviewed = [r for r in rows if r.outcome != "pending"]
+    n = len(reviewed)
+    if not rows:
         return ThresholdProposal(0, None, None, None, "No data: no delegations recorded yet.")
+    if n == 0:
+        return ThresholdProposal(
+            0, None, None, None,
+            f"All {len(rows)} delegation(s) pending: review them with "
+            "`orchestra ledger add RUN TASK --outcome ...`.",
+        )
 
-    acceptance_rate = sum(WEIGHTS.get(r.outcome, 0.0) for r in rows) / n
-    mean_overhead = sum(r.spec_tokens + r.review_tokens for r in rows) / n
+    acceptance_rate = sum(WEIGHTS.get(r.outcome, 0.0) for r in reviewed) / n
+    mean_overhead = sum(r.spec_tokens + r.review_tokens for r in reviewed) / n
 
     if acceptance_rate == 0.0:
         return ThresholdProposal(
