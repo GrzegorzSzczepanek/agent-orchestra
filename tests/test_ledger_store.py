@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from orchestra.config import AgentConfig, Config
 from orchestra.ledger import estimate_tokens, record_task, spec_tokens
 from orchestra.plan import PlanTask
@@ -13,12 +15,28 @@ def task(**kw) -> PlanTask:
                        "test_cmd": "python3 -m pytest -q tests/test_a.py tests/missing.py", **kw})
 
 
-def test_spec_tokens_count_description_acceptance_and_test_files(tmp_path: Path):
-    (tmp_path / "sub" / "tests").mkdir(parents=True)
-    (tmp_path / "sub" / "tests" / "test_a.py").write_text("t" * 800)
+def test_spec_tokens_count_description_acceptance_and_declared_spec_files(tmp_path: Path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("t" * 800)  # named in test_cmd, but maybe an old suite
+    (tmp_path / "tests" / "test_new.py").write_text("n" * 400)
     base = estimate_tokens("d" * 400) + estimate_tokens("e" * 40)
-    assert spec_tokens(task(), tmp_path) == base  # no such file at the root
-    assert spec_tokens(task(cwd="sub"), tmp_path) == base + 200
+    assert spec_tokens(task(), tmp_path) == base  # nothing declared: test files are not counted
+    assert spec_tokens(task(spec_files=["tests/test_new.py"]), tmp_path) == base + 100
+    assert spec_tokens(task(spec_files=["tests/test_new.py", "tests/missing.py"]), tmp_path) == base + 100
+
+
+def test_spec_files_are_relative_to_the_repo_root_and_stay_inside_it(tmp_path: Path):
+    repo = tmp_path / "repo"
+    (repo / "sub").mkdir(parents=True)
+    (repo / "spec.md").write_text("s" * 40)
+    (tmp_path / "outside.md").write_text("o" * 4000)
+    (repo / "link.md").symlink_to(tmp_path / "outside.md")
+    base = spec_tokens(task(), repo)
+    assert spec_tokens(task(cwd="sub", spec_files=["spec.md"]), repo) == base + 10
+    assert spec_tokens(task(spec_files=["link.md"]), repo) == base
+    for bad in ("../outside.md", "/etc/hosts"):
+        with pytest.raises(ValueError):
+            task(spec_files=[bad])
 
 
 def test_record_task_writes_one_row_with_worker_totals(tmp_path: Path):
