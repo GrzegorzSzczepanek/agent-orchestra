@@ -10,7 +10,7 @@ description: Use for a large or hard implementation task that can be split into 
 3. **Do `hard`, project-wide and security tasks, and anything without a checkable test, yourself**, do not put them in the plan. If a task depends on your part, commit it before `run_plan`.
 4. Call `run_plan(goal, tasks)` (optionally `review_rounds=1` when you want an independent review of each task's diff by the reviewer role, at the cost of its limit). It returns a `run_id` right away. Tell the user that progress is visible in the TUI panel beside it (started by `orch`). Without the TUI: `orchestra watch --repo .`.
 5. Poll `run_status(run_id, wait_s=60)` until `finished=true`. On `config_error`, `auth_failed`, `insufficient_credits` do not retry, tell the user.
-6. **Review the result:** `git diff HEAD...<integration_branch>` (the branch from `integration_branch`). Do tasks with status `failed`, `blocked` or `over_budget` yourself. Resolve the issues, then merge: `git merge --no-ff <integration_branch>`.
+6. **Review the result:** `git diff HEAD...<integration_branch>` (the branch from `integration_branch`). Do tasks with status `failed`, `blocked` or `over_budget` yourself. Resolve the issues, then merge: `git merge --no-ff <integration_branch>`. Record how the delegation went: `orchestra ledger add <run_id> <task_id> --outcome fixed|rejected` for each task you had to change or redo, then `orchestra ledger add <run_id> --outcome accepted` for the rest.
 7. Run the project's full tests before finishing and show the result.
 
 A single, simple task without a plan: skill `delegate-simple-tasks` (the `delegate` tool).

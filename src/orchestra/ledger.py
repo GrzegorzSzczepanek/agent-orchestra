@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import json
 import math
+import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .config import Config
 from .ledger_report import LedgerRow
 from .store import EventStore
+
+if TYPE_CHECKING:
+    from .plan import PlanTask  # type hints only: plan.py must not import ledger at runtime
 
 COST_KINDS = ("task_attempt", "delegate")  # events that carry worker tokens
 CHARS_PER_TOKEN = 4  # approximation for text and code, an estimate and not a measurement
@@ -106,6 +111,34 @@ def task_worker_usage(store: EventStore, config: Config, run_id: str, task_id: s
             name = ev.agent.removeprefix("worker:")
             cost += ev.cost if ev.cost > 0 else agent_cost_usd(config, name, ev.tokens_in, ev.tokens_out)
     return worker, tin, tout, cost
+
+
+def spec_tokens(task: PlanTask, repo: str | Path) -> int:
+    """Estimated strong-model tokens for the spec: description, acceptance items and the existing test files."""
+    total = estimate_tokens(task.description) + sum(estimate_tokens(item) for item in task.acceptance)
+    root = Path(repo).resolve()
+    workdir = root / task.cwd if task.cwd else root
+    for arg in shlex.split(task.test_cmd):
+        path = (workdir / arg).resolve()
+        if root not in path.parents or not path.is_file():
+            continue  # not a file inside the repo: never read it
+        try:
+            total += estimate_tokens(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return total
+
+
+def record_task(store: EventStore, config: Config, repo: str | Path, run_id: str, task: PlanTask,
+                outcome: str, diff: str) -> None:
+    """Writes one delegation row for the task; does nothing when the task had no attempts."""
+    worker, tin, tout, cost = task_worker_usage(store, config, run_id, task.id)
+    if not worker:
+        return
+    diff_tokens = estimate_tokens(diff)
+    store.add_delegation(run_id=run_id, task_id=task.id, outcome=outcome, worker=worker,
+                         worker_tokens_in=tin, worker_tokens_out=tout, worker_usd=cost,
+                         spec_tokens=spec_tokens(task, repo), review_tokens=diff_tokens, diff_tokens=diff_tokens)
 
 
 def rows_from_store(store: EventStore) -> list[LedgerRow]:
