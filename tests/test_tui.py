@@ -315,6 +315,24 @@ async def test_task_rows_show_model_and_idle_warning(store: EventStore):
         assert "idle" in t.get_cell("task:a", "time") and "⚠" in t.get_cell("task:a", "time")
 
 
+async def test_f1_inspector_shows_planner_prompt(store: EventStore):
+    store.add_event("scheduler", "run_start", {
+        "run_id": "r1", "goal": "g", "tasks": 1, "parallel": 1, "integration_branch": "orchestra/run-r1",
+        "plan": [{"id": "a", "difficulty": "easy", "depends_on": [], "description": "d"}]})
+    store.add_event("scheduler", "attempt_start", {"run_id": "r1", "task_id": "a", "attempt": 1, "worker": "w",
+                                                   "model": "x/m1", "prompt": "Task `a`: do the thing"})
+    app = OrchestraApp(store, Controller(store, []), poll_s=0.05)
+    async with app.run_test(size=(140, 36)) as pilot:
+        await wait_for(pilot, lambda: "task:a" in app._tasks_view)
+        app.select_agent("task:a")
+        assert not app.query_one("#inspector").display
+        await pilot.press("f1")
+        await pilot.pause()
+        assert app.query_one("#inspector").display
+        text = "\n".join(str(getattr(l, "text", l)) for l in app.query_one("#inspect").lines)
+        assert "do the thing" in text and "w/m1" in text
+
+
 async def test_default_view_hides_old_runs_and_agents_f10_shows_them(store: EventStore):
     for rid, tid in (("old1", "a"), ("new1", "b")):
         store.add_event("scheduler", "run_start", {

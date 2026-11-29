@@ -46,6 +46,8 @@ def render_events(events: list[Event], compact: bool = False) -> list[Text]:
             buf.append(ev.payload.get("text", ""))
             continue
         flush()
+        if ev.kind == "attempt_start" and lines:
+            lines.append(Text("─" * 40, style="dim"))  # visual break between attempts
         line = _render_one(ev, compact)
         if line is not None:
             lines.append(line)

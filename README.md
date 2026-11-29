@@ -111,6 +111,7 @@ By default the table and the run log show only the current run and the agents th
 | ⚙ Roles | F8 | which agent and model plays planner, reviewer, implementer |
 | ✉ Msg | F3 | message to a running agent, delivered as its next prompt |
 | ✎ Hint | F4 | text appended to the next attempt of the chosen task's worker |
+| 📜 Prompt | F1 or click a row | side panel with the model and the exact prompt the planner sent to the agent or task |
 | 🔎 Info (details) | F5 | error, `test_cmd`, full test output and files of the last attempt |
 | ⛔ Cancel | F6 | kills the working workers and ends the run (with confirmation) |
 | ± Diff | F2 | diff of the selected agent's worktree |

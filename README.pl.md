@@ -109,6 +109,7 @@ Wszystko jest widoczne od razu, a każda akcja ma przycisk i F-klawisz (skróty 
 | ⚙ Roles | F8 | który agent i model pełni rolę planner, reviewer, implementer |
 | ✉ Msg | F3 | wiadomość do działającego agenta, dociera jako jego kolejny prompt |
 | ✎ Hint | F4 | tekst dołączany do następnej próby workera wybranego zadania |
+| 📜 Prompt | F1 lub klik w wiersz | panel z boku z modelem i dokładnym promptem, który planner wysłał agentowi lub zadaniu |
 | 🔎 Info | F5 | błąd, `test_cmd`, pełny wynik testów i pliki ostatniej próby |
 | ⛔ Cancel | F6 | zabija pracujące workery i kończy przebieg (z potwierdzeniem) |
 | ± Diff | F2 | diff worktree zaznaczonego agenta |

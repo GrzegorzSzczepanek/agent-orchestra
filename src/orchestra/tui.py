@@ -13,6 +13,7 @@ from typing import Any
 
 from acp.schema import PermissionOption, ToolCallUpdate
 from rich.syntax import Syntax
+from rich.text import Text
 from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -501,6 +502,9 @@ class OrchestraApp(App[None]):
     #stalebar { height: 1; color: $warning; display: none; padding: 0 1; }
     #side { width: 62%; min-width: 44; max-width: 104; border-right: solid $primary; }
     #main { width: 1fr; }
+    #inspector { display: none; width: 34%; min-width: 30; border-left: solid $secondary; padding: 0 1; }
+    .inspecting #side { width: 40%; min-width: 30; }
+    #inspector RichLog { height: 1fr; }
     #log, #diff { height: 1fr; }
     #diff { display: none; border-top: solid $secondary; }
     #hint { height: auto; color: $text-muted; padding: 0 1; }
@@ -514,6 +518,7 @@ class OrchestraApp(App[None]):
         Binding("f6", "cancel_run", "Cancel run"),
         Binding("f7", "plan", "Plan"),
         Binding("f8", "roles", "Roles"),
+        Binding("f1", "toggle_inspector", "Prompt"),
         Binding("f2", "toggle_diff", "Diff"),
         Binding("f9", "toggle_full_log", "Full log"),
         Binding("f10", "toggle_history", "History"),
@@ -534,6 +539,7 @@ class OrchestraApp(App[None]):
         self._status: dict[str, str] = {}
         self._where: dict[str, str] = {}   # agent -> cwd/worktree from session_start
         self._goal: dict[str, str] = {}    # agent -> current prompt (short) from prompt_start
+        self._full_prompt: dict[str, str] = {}  # agent -> full text of its last prompt (for the inspector)
         self._run_events: list = []
         self._task_run = ""
         self._msg_last = 0
@@ -557,6 +563,8 @@ class OrchestraApp(App[None]):
                 yield RichLog(id="diff", wrap=False, highlight=False, markup=False)
                 yield Static("", id="hint")
                 yield PromptArea(placeholder="Select an agent or a task on the left (Ctrl+J new line)", id="prompt")
+            with Vertical(id="inspector"):
+                yield RichLog(id="inspect", wrap=True, min_width=20, highlight=False, markup=False)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -565,6 +573,9 @@ class OrchestraApp(App[None]):
         self._log = self.query_one("#log", RichLog)
         self._diff = self.query_one("#diff", RichLog)
         self._hint = self.query_one("#hint", Static)
+        self._inspector = self.query_one("#inspector", Vertical)
+        self._inspect = self.query_one("#inspect", RichLog)
+        self._inspect.can_focus = False
         self._prompt = self.query_one("#prompt", PromptArea)
         self._rolebar = self.query_one("#rolebar", Static)
         self._stalebar = self.query_one("#stalebar", Static)
@@ -693,6 +704,7 @@ class OrchestraApp(App[None]):
                     self._where[ev.agent] = _short_path(ev.payload["cwd"])
                 if ev.kind == "prompt_start" and ev.payload.get("text"):
                     self._goal[ev.agent] = _short_text(ev.payload["text"], 50)
+                    self._full_prompt[ev.agent] = ev.payload["text"][:20000]
             previous_run = self._task_run
             self._sync_rows()
             if run_changed:
@@ -705,6 +717,8 @@ class OrchestraApp(App[None]):
             elif self.selected:
                 for line in render_events([e for e in events if self._belongs(e, self.selected)], self.compact):
                     self._log.write(line)
+            if self._inspector.display and (run_changed or any(e.agent == self.selected for e in events)):
+                self._fill_inspector()
         self._sync_rows()  # old rows disappear over time too
         self._update_totals()
         self._relay()
@@ -803,6 +817,53 @@ class OrchestraApp(App[None]):
             for line in render_events(group, self.compact):
                 log.write(line)
         self._update_hint()
+        if self._inspector.display:
+            self._fill_inspector()
+
+    def action_toggle_inspector(self) -> None:
+        self._inspector.display = not self._inspector.display
+        self.set_class(self._inspector.display, "inspecting")
+        if self._inspector.display:
+            self._fill_inspector()
+
+    @on(DataTable.RowSelected)
+    def row_clicked(self, event: DataTable.RowSelected) -> None:
+        """A click (or Enter) on a row opens the side panel with the prompt that agent got."""
+        if not self._inspector.display:
+            self.action_toggle_inspector()
+        else:
+            self._fill_inspector()
+
+    def _fill_inspector(self) -> None:
+        """Side panel: who the selected agent/task is and the exact prompt it received."""
+        box, name = self._inspect, self.selected
+        box.clear()
+        if not name:
+            return
+        rule = "─" * 30
+        t = self._tasks_view.get(name) if name.startswith("task:") else None
+        if t is not None:
+            who = f"{t.worker}/{t.model.split('/')[-1]}" if t.model else (t.worker or "-")
+            box.write(Text(f"{name[5:]}", style="bold cyan"))
+            box.write(Text(f"model: {who}" + ("  ⬆ escalated" if t.escalated else ""), style="bold"))
+            box.write(f"status: {t.status}, attempts: {t.attempts}, difficulty: {t.difficulty or '-'}")
+            if t.depends_on:
+                box.write("depends on: " + ", ".join(t.depends_on))
+            box.write(Text(rule, style="dim"))
+            box.write(Text("PROMPT FROM THE PLANNER" + ("" if t.prompt else " (task description, no attempt yet)"),
+                           style="bold yellow"))
+            box.write(t.prompt or t.description or "(empty)")
+            return
+        cfg = self.config.agents.get(name) if self.config is not None else None
+        box.write(Text(ROW_LABEL.get(name, name), style="bold cyan"))
+        if cfg is not None:
+            box.write(Text(f"model: {cfg.resolve_model() or '-'}", style="bold"))
+        box.write(f"status: {self._status.get(name) or '-'}")
+        if self._where.get(name):
+            box.write(f"where: {self._where[name]}")
+        box.write(Text(rule, style="dim"))
+        box.write(Text("LAST PROMPT", style="bold yellow"))
+        box.write(self._full_prompt.get(name) or "(no prompt yet)")
 
     def action_toggle_full_log(self) -> None:
         self.compact = not self.compact
