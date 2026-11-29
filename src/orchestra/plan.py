@@ -28,6 +28,9 @@ class PlanTask(BaseModel):
     id: str = Field(description="Short unique identifier: lowercase letters, digits, - or _")
     description: str = Field(min_length=1, description="Exactly what to implement, self-contained")
     files: list[str] = Field(default_factory=list, description="Files to change or create (relative paths)")
+    spec_files: list[str] = Field(default_factory=list, description=(
+        "Files the planner wrote for this task (new tests, specs), relative to the repo root; "
+        "used only to estimate the planner's cost in the ledger"))
     acceptance: list[str] = Field(min_length=1, description="Acceptance criteria, each verifiable by a test")
     test_cmd: str = Field(min_length=1, description='Test command without shell, e.g. "pytest -q tests/test_x.py"')
     cwd: str = Field(default="", description="Repo subdirectory where the worker and test_cmd run (e.g. \"code\"); empty means repo root")
@@ -67,7 +70,7 @@ class PlanTask(BaseModel):
             raise ValueError(f"cwd must be relative and inside the repo: {v!r}")
         return v
 
-    @field_validator("files")
+    @field_validator("files", "spec_files")
     @classmethod
     def _files_relative(cls, v: list[str]) -> list[str]:
         for f in v:
