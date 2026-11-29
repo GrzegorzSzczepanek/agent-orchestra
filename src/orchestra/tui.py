@@ -511,17 +511,17 @@ class OrchestraApp(App[None]):
     #prompt { dock: bottom; }
     """
     BINDINGS = [
-        Binding("ctrl+n", "new_agent", "New agent"),
+        Binding("f1", "toggle_inspector", "Prompt"),
+        Binding("f2", "toggle_diff", "Diff"),
         Binding("f3", "message", "Message"),
         Binding("f4", "hint", "Hint"),
         Binding("f5", "detail", "Details"),
         Binding("f6", "cancel_run", "Cancel run"),
         Binding("f7", "plan", "Plan"),
         Binding("f8", "roles", "Roles"),
-        Binding("f1", "toggle_inspector", "Prompt"),
-        Binding("f2", "toggle_diff", "Diff"),
         Binding("f9", "toggle_full_log", "Full log"),
         Binding("f10", "toggle_history", "History"),
+        Binding("ctrl+n", "new_agent", "New agent"),
         Binding("ctrl+q", "quit", "Quit"),
     ]
 
@@ -1200,7 +1200,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(
         prog="orchestra-tui", formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Terminal UI of the agent orchestrator: agents, event stream, prompts, tasks and diffs.",
-        epilog="Keys:\n  Ctrl+N new agent   F2 diff   F3 message   F4 hint   F5 task details\n"
+        epilog="Keys:\n  Ctrl+N new agent   F1 prompt panel   F2 diff   F3 message   F4 hint   F5 task details\n"
                "  F6 cancel run      F7 plan   F8 roles     F9 full log   Ctrl+Q quit\n\n"
                "Examples:\n"
                "  orchestra-tui --repo ~/src/project\n"
