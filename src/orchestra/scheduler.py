@@ -125,6 +125,7 @@ def build_prompt(task: PlanTask, feedback: str = "", previous_diff: str = "", es
         parts.append("Files to touch: " + ", ".join(task.files))
     parts.append("Acceptance criteria:\n" + "\n".join(f"- {a}" for a in task.acceptance))
     parts.append(f"The change is accepted only when this command passes: {task.test_cmd}")
+    parts.append("Verify your work with that command only. Do not run the full test suite: other tasks may be unfinished and it wastes time.")
     parts.append("Work only inside the current directory. Keep the change minimal. Do not commit.")
     if escalated:
         parts.append("Previous cheaper attempts failed, you are the escalation. Fix the root cause.")
