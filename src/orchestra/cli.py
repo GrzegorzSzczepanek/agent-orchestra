@@ -154,9 +154,11 @@ def build_parser() -> argparse.ArgumentParser:
     lsub = lg.add_subparsers(dest="ledger_cmd", required=True, title="actions", metavar="<action>",
                              help="one of the actions below")
     la = _add_command(lsub, "add", "record the review of a delegated task",
-                      "Record how a delegated task turned out, with estimated strong model tokens.",
+                      "Record how a delegated task turned out, with estimated strong model tokens.\n"
+                      "Without a task ID, set the outcome on every pending row of the run.",
                       "orchestra ledger add 0ed4e12f core --outcome accepted",
-                      "orchestra ledger add 0ed4e12f tui --outcome fixed --spec-file spec.md")
+                      "orchestra ledger add 0ed4e12f tui --outcome fixed --spec-file spec.md",
+                      "orchestra ledger add 0ed4e12f --outcome accepted")
     ls = _add_command(lsub, "show", "delegation table and break-even threshold",
                       "Show recorded delegations, the proposed break-even threshold and the budget.",
                       "orchestra ledger show")
@@ -169,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
         _add_config(p)
         _add_repo(p)
     la.add_argument("run_id", help="run ID printed by `orchestra run` or run_plan")
-    la.add_argument("task_id", help="task ID from the plan")
+    la.add_argument("task_id", nargs="?", help="task ID from the plan (omit to review all pending tasks of the run)")
     la.add_argument("--outcome", required=True, choices=["accepted", "fixed", "rejected"],
                     help="accepted: no changes, fixed: needed fixes, rejected: redone by hand")
     la.add_argument("--spec-file", action="append", default=[],
@@ -314,16 +316,44 @@ def cmd_ledger(args: argparse.Namespace) -> int:
     if args.ledger_cmd == "add":
         import subprocess
 
+        if args.task_id is None:
+            pending = [r for r in store.delegations() if r["run_id"] == args.run_id and r["outcome"] == "pending"]
+            if not pending:
+                print(f"No pending delegations to review in run {args.run_id}.", file=sys.stderr)
+                return 1
+            for r in pending:
+                store.review_delegation(args.run_id, r["task_id"], args.outcome,
+                                        **({"note": args.note} if args.note else {}))
+            print(f"Reviewed {len(pending)} pending tasks of run {args.run_id}: {args.outcome}.")
+            return 0
         worker, tin, tout, usd = ledger.task_worker_usage(store, cfg, args.run_id, args.task_id)
         if not worker:
             print(f"No attempts of task {args.task_id} in run {args.run_id}.", file=sys.stderr)
             return 1
         spec = sum(ledger.estimate_tokens(Path(f).read_text(encoding="utf-8")) for f in args.spec_file)
+        notes_tokens = ledger.estimate_tokens("x" * args.notes_chars)
         diff_tokens = 0
         if args.diff_branch:
             out = subprocess.run(["git", "diff", f"HEAD...{args.diff_branch}"], cwd=repo, capture_output=True, text=True)
             diff_tokens = ledger.estimate_tokens(out.stdout) if out.returncode == 0 else 0
-        review = diff_tokens + ledger.estimate_tokens("x" * args.notes_chars)
+        row = next((r for r in store.delegations() if r["run_id"] == args.run_id and r["task_id"] == args.task_id), None)
+        if row is not None:
+            changes = {}
+            if args.note:
+                changes["note"] = args.note
+            if args.spec_file:
+                changes["spec_tokens"] = spec
+            if args.diff_branch:
+                changes["diff_tokens"] = diff_tokens
+                changes["review_tokens"] = diff_tokens + notes_tokens
+            elif notes_tokens:
+                changes["review_tokens"] = row["review_tokens"] + notes_tokens
+            store.review_delegation(args.run_id, args.task_id, args.outcome, **changes)
+            review = changes.get("review_tokens", row["review_tokens"])
+            print(f"Updated {args.task_id}: outcome {args.outcome}, worker {tin}/{tout} tok (~{usd:.4f} USD), "
+                  f"review ~{review} (strong model tokens are an estimate: characters / {ledger.CHARS_PER_TOKEN})")
+            return 0
+        review = diff_tokens + notes_tokens
         store.add_delegation(run_id=args.run_id, task_id=args.task_id, outcome=args.outcome, worker=worker,
                              worker_tokens_in=tin, worker_tokens_out=tout, worker_usd=usd, spec_tokens=spec,
                              review_tokens=review, diff_tokens=diff_tokens, note=args.note)
