@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import math
-import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -114,12 +113,11 @@ def task_worker_usage(store: EventStore, config: Config, run_id: str, task_id: s
 
 
 def spec_tokens(task: PlanTask, repo: str | Path) -> int:
-    """Estimated strong-model tokens for the spec: description, acceptance items and the existing test files."""
+    """Estimated strong-model tokens for the spec: description, acceptance items and the existing spec files."""
     total = estimate_tokens(task.description) + sum(estimate_tokens(item) for item in task.acceptance)
     root = Path(repo).resolve()
-    workdir = root / task.cwd if task.cwd else root
-    for arg in shlex.split(task.test_cmd):
-        path = (workdir / arg).resolve()
+    for name in task.spec_files:
+        path = (root / name).resolve()
         if root not in path.parents or not path.is_file():
             continue  # not a file inside the repo: never read it
         try:
