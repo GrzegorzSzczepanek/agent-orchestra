@@ -24,7 +24,7 @@ from .commandcode import fresh_tokens, summarize_frame
 from .delegate import DelegateResult, delegate
 from .plan import Plan, PlanTask
 from .store import EventStore
-from .ledger import budget_state
+from .ledger import budget_state, record_task
 from .worktree import GitError, Worktree, create_worktree, git, remove_worktree, run, safe_env
 
 # Worker statuses where retry and escalation make no sense (bad config, no access, no credits).
@@ -399,6 +399,12 @@ class Scheduler:
                 out.status, out.error = "failed", f"{status}: {res.error}"[:400]
                 break
 
+        try:  # a ledger failure must never change the task outcome
+            record_task(self.store, self.config, self.repo, self.run_id, task,
+                        "pending" if out.status == "done" else "rejected",
+                        last.diff if out.status == "done" and last is not None else "")
+        except Exception:  # noqa: BLE001
+            pass
         await self._cleanup(last)  # on success the task branch is already merged into the integration branch
         self._log("task_end", {"task_id": task.id, "status": out.status, "attempts": len(out.attempts),
                                "escalated": out.escalated, "tokens": out.tokens, "error": out.error[:400]})
