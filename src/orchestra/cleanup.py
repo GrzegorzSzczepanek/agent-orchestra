@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import psutil
+
 from .worktree import GitError, git, run
 
 
@@ -36,14 +38,35 @@ async def _is_ancestor(branch: str, head: str, repo: Path) -> bool:
     return code == 0
 
 
+def _live_processes() -> list[tuple[int, Path]]:
+    """Snapshot of (pid, resolved cwd) for every process whose cwd we can read."""
+    found: list[tuple[int, Path]] = []
+    for proc in psutil.process_iter(["pid", "cwd"]):
+        try:
+            cwd = proc.info.get("cwd")
+            if cwd is None:  # access denied, unknown cwd
+                continue
+            found.append((proc.info["pid"], Path(cwd).resolve()))
+        except psutil.Error:  # a single process gone or not accessible must not stop the scan
+            continue
+    return found
+
+
+def _pids_in(worktree: Path, processes: list[tuple[int, Path]]) -> list[int]:
+    """PIDs working in the worktree or inside it, matched by resolved path components."""
+    resolved = worktree.resolve()
+    return sorted(pid for pid, cwd in processes if cwd == resolved or resolved in cwd.parents)
+
+
 async def clean(repo: str | Path, *, apply: bool = False, force: bool = False,
                 min_age_s: float = 3600) -> CleanReport:
     """Collect (and with apply=True remove) leftover local orchestra/* branches.
 
     Only local branches under orchestra/ are considered. A branch is kept when it is checked out
-    in the main worktree, its worktree lives outside .orchestra/worktrees, its worktree directory
-    is younger than min_age_s, it has uncommitted changes, or it is not an ancestor of HEAD.
-    force overrides only the last two. Removal is `git worktree remove --force` + `git branch -D`.
+    in the main worktree, its worktree lives outside .orchestra/worktrees, a live process works in
+    its worktree, its worktree directory is younger than min_age_s, it has uncommitted changes, or
+    it is not an ancestor of HEAD. force overrides only the last two; a worktree in use is always
+    kept. Removal is `git worktree remove --force` + `git branch -D`.
     """
     repo = Path(repo).resolve()
     if apply:
@@ -53,6 +76,7 @@ async def clean(repo: str | Path, *, apply: bool = False, force: bool = False,
     root = os.path.realpath(repo / ".orchestra" / "worktrees")
     all_branches = (await git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], repo)).split()
     now = time.time()
+    processes = _live_processes()
     report = CleanReport()
     for branch in all_branches:
         if not branch.startswith("orchestra/"):
@@ -68,6 +92,9 @@ async def clean(repo: str | Path, *, apply: bool = False, force: bool = False,
                 continue
             if not os.path.isdir(real):
                 wt_path = None  # stale worktree entry, only the branch remains
+            elif pids := _pids_in(Path(real), processes):
+                report.kept[branch] = f"in use by process {', '.join(map(str, pids))}"
+                continue
             elif now - os.path.getmtime(real) < min_age_s:
                 report.kept[branch] = f"recent (worktree younger than {min_age_s:g}s)"
                 continue

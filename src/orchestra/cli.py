@@ -249,8 +249,9 @@ def build_parser() -> argparse.ArgumentParser:
     c = _add_command(sub, "clean", "remove leftover orchestra worktrees and branches",
                      "Remove leftover local orchestra/* branches and their worktrees under .orchestra/worktrees.\n"
                      "Dry run by default: prints what would be removed and what is kept (and why). Kept are:\n"
-                     "the checked out branch, worktrees outside .orchestra/worktrees, recent worktrees,\n"
-                     "worktrees with uncommitted changes and unmerged branches (--force overrides the last two).",
+                     "the checked out branch, worktrees outside .orchestra/worktrees, worktrees with a\n"
+                     "running process, recent worktrees, worktrees with uncommitted changes and unmerged\n"
+                     "branches (--force overrides the last two, never a running process).",
                      "orchestra clean",
                      "orchestra clean --repo ~/src/project --apply",
                      "orchestra clean --apply --force --min-age 600")
