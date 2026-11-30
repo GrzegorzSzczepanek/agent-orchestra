@@ -200,7 +200,7 @@ orch [DIR] [--client auto|claude|vibe|opencode|codex|none] [--agents a,b] [--no-
 scripts/go.sh "goal" [--claude] [--plan-only]  plan and run in one command, without Claude Code
 ```
 
-`orchestra retry RUN [TASK ...]` re-runs the unfinished tasks of a finished run on top of that run's integration branch (the finished tasks are already merged there); the MCP tool `retry_run` does the same from the client. `orchestra eval plan.json --worker A --worker B --repeat 3 --holdout CMD` runs the same plan with each worker `--repeat` times and prints pass rate, holdout, attempts, tokens, cost and time. `orchestra clean` is a dry run that lists leftover `.orchestra/worktrees` and `orchestra/*` branches, `orchestra clean --apply` removes them (recent, dirty, unmerged and checked out ones are kept unless `--force`).
+`orchestra retry RUN [TASK ...]` re-runs the unfinished tasks of a finished run on top of that run's integration branch (the finished tasks are already merged there); the MCP tool `retry_run` does the same from the client. `orchestra eval plan.json --worker A --worker B --repeat 3 --holdout CMD` runs the same plan with each worker `--repeat` times and prints pass rate, holdout, attempts, tokens, cost and time. `orchestra clean` is a dry run that lists leftover `.orchestra/worktrees` and `orchestra/*` branches, `orchestra clean --apply` removes them (recent, dirty, unmerged and checked out ones are kept unless `--force`; worktrees with a running process are always kept, even with `--force`).
 
 ## Layout
 
