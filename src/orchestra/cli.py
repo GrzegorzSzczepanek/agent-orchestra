@@ -125,6 +125,40 @@ def build_parser() -> argparse.ArgumentParser:
     limits.add_argument("--cost-budget", type=float, default=0.0,
                         help="USD per task, 0 disables the limit (default: 0)")
 
+    rt = _add_command(sub, "retry", "retry the unfinished tasks of a finished run",
+                      "Rebuild the plan of a finished run with only its unfinished tasks and run them on top of\n"
+                      "that run's integration branch (the finished tasks are already merged there).",
+                      "orchestra retry 0ed4e12f",
+                      "orchestra retry 0ed4e12f core tui --parallel 2",
+                      "orchestra retry 0ed4e12f --no-escalate --token-budget 200000")
+    rt.add_argument("run", help="run ID printed by `orchestra run` or run_plan")
+    rt.add_argument("tasks", nargs="*", help="task IDs to retry (default: all unfinished tasks of the run)")
+    _add_config(rt)
+    _add_repo(rt)
+    rt.add_argument("--report", default="", help="JSON report path (default: .orchestra/runs/<id>.json)")
+    rt_workers = rt.add_argument_group("workers")
+    rt_workers.add_argument("--worker", default="", help="override the agent of the implementer role")
+    rt_workers.add_argument("--model", default="", help="cheap worker model (default: variable from agents.toml)")
+    rt_workers.add_argument("--parallel", type=int, default=2, help="tasks at once, 1 to 3 (default: 2)")
+    rt_workers.add_argument("--timeout", type=float, default=900,
+                            help="time limit of one worker in seconds (default: 900)")
+    rt_workers.add_argument("--idle-timeout", type=float, default=180,
+                            help="kill a worker that prints nothing for this many seconds and retry, 0 disables (default: 180)")
+    rt_gates = rt.add_argument_group("quality gates")
+    rt_gates.add_argument("--rounds", type=int, default=0, help="review rounds after green tests, 0 to 2 (default: 0)")
+    rt_gates.add_argument("--integration-test", default="", metavar="CMD",
+                          help="full tests after every merge (a failing merge is reverted)")
+    rt_gates.add_argument("--no-red-check", action="store_true",
+                          help="do not require test_cmd to fail before the worker's changes")
+    rt_limits = rt.add_argument_group("failures and budgets")
+    rt_limits.add_argument("--max-failures", type=int, default=2,
+                           help="cheap worker failures in a row before escalation (default: 2)")
+    rt_limits.add_argument("--no-escalate", action="store_true", help="never escalate to the planner role")
+    rt_limits.add_argument("--token-budget", type=int, default=400_000,
+                           help="tokens per task, 0 disables the limit (default: 400000)")
+    rt_limits.add_argument("--cost-budget", type=float, default=0.0,
+                           help="USD per task, 0 disables the limit (default: 0)")
+
     w = _add_command(sub, "watch", "live view of runs (read only)",
                      "Live, read only view of run_plan runs and delegations. Keys: n next run, q quit.",
                      "orchestra watch",
@@ -229,21 +263,15 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_run(args: argparse.Namespace) -> int:
+def _execute_plan(args: argparse.Namespace, cfg, repo: Path, store, plan, base: str = "HEAD") -> int:
+    """Shared by `run` and `retry`: runs the plan and prints the report and its JSON path."""
     import json
 
     from .agents_io import headless_ask, make_reviewer
-    from .plan import Plan
     from .scheduler import RunOptions, run_plan
-    from .store import EventStore
-    from .worktree import ensure_local_exclude
 
-    repo = Path(args.repo).resolve()
-    ensure_local_exclude(repo)
-    cfg = load_config(args.config, repo=repo)
-    plan = Plan.model_validate_json(Path(args.plan).read_text(encoding="utf-8"))
-    store = EventStore(repo / ".orchestra" / "events.db")
-    opts = RunOptions(parallel=args.parallel, max_failures=args.max_failures, escalate=not args.no_escalate,
+    opts = RunOptions(base=base, parallel=args.parallel, max_failures=args.max_failures,
+                      escalate=not args.no_escalate,
                       token_budget=args.token_budget, cost_budget_usd=args.cost_budget,
                       discussion_rounds=args.rounds, worker=args.worker, model=args.model, timeout_s=args.timeout,
                       idle_timeout_s=args.idle_timeout,
@@ -257,6 +285,37 @@ def cmd_run(args: argparse.Namespace) -> int:
     out.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"\nReport: {out}\nReview and merge: git log --oneline {report.integration_branch}")
     return 0 if report.ok else 1
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    from .plan import Plan
+    from .store import EventStore
+    from .worktree import ensure_local_exclude
+
+    repo = Path(args.repo).resolve()
+    ensure_local_exclude(repo)
+    cfg = load_config(args.config, repo=repo)
+    plan = Plan.model_validate_json(Path(args.plan).read_text(encoding="utf-8"))
+    store = EventStore(repo / ".orchestra" / "events.db")
+    return _execute_plan(args, cfg, repo, store, plan)
+
+
+def cmd_retry(args: argparse.Namespace) -> int:
+    from .retry import RetryError, retry_plan
+    from .store import EventStore
+    from .worktree import ensure_local_exclude
+
+    repo = Path(args.repo).resolve()
+    ensure_local_exclude(repo)
+    cfg = load_config(args.config, repo=repo)
+    store = EventStore(repo / ".orchestra" / "events.db")
+    try:
+        plan, base = retry_plan(store, repo, args.run, args.tasks or None)
+    except RetryError as exc:
+        print(f"Retry error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Retrying run {args.run} on top of {base}: {', '.join(t.id for t in plan.tasks)}")
+    return _execute_plan(args, cfg, repo, store, plan, base=base)
 
 
 PLAN_TEMPLATE = {
@@ -446,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-    handlers = {"doctor": cmd_doctor, "plan": cmd_plan, "run": cmd_run, "watch": cmd_watch,
+    handlers = {"doctor": cmd_doctor, "plan": cmd_plan, "run": cmd_run, "retry": cmd_retry, "watch": cmd_watch,
                 "roles": cmd_roles, "init-plan": cmd_init_plan, "ledger": cmd_ledger, "clean": cmd_clean}
     handler = handlers.get(args.command)
     if handler is None:  # pragma: no cover
