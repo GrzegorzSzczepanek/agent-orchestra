@@ -67,3 +67,20 @@ async def test_on_verdict_reports_every_member():
 def test_empty_council_is_rejected():
     with pytest.raises(ValueError):
         make_council_reviewer({})
+
+
+async def test_reviewers_never_run_inside_the_main_checkout(git_repo):
+    """Reviewer CLIs may auto approve writes (vibe, cmd --yolo), so they get a throwaway directory."""
+    import sys
+
+    from orchestra.agents_io import council_reviewer, headless_ask
+    from orchestra.config import AgentConfig, Config
+
+    script = "import os,pathlib; pathlib.Path('touched').write_text('x'); print('APPROVE ' + os.getcwd() + ' APPROVE')"
+    cfg = Config(agents={"x": AgentConfig(name="x", headless=(sys.executable, "-c", script, "{task}"))},
+                 roles={"reviewer": "x", "planner": "x"})
+    assert (await council_reviewer(cfg, ["x"], git_repo)(TASK, DelegateResult(status="ok", diff="+x"))).approved
+    reply = await headless_ask(cfg, "reviewer", git_repo)("p")
+    assert str(git_repo.resolve()) not in reply and not (git_repo / "touched").exists()
+    # the planner still reads the repository
+    assert str(git_repo.resolve()) in await headless_ask(cfg, "planner", git_repo)("p")

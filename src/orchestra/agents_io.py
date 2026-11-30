@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -36,6 +37,8 @@ def headless_ask(
 
     With `agent` the question goes to that agent by name instead of the role's agent (used by the
     review council); the role_attempt event keeps the role and adds the agent name.
+    A reviewer gets the diff in its prompt and runs in a throwaway git directory: some agent CLIs auto approve
+    writes, which must never happen in the user's checkout. Other roles (planner) run in the repository.
     When a store is passed, each call is written to SQLite as `role_attempt` with tokens and cost,
     so the cost table also covers the planner and reviewer.
     """
@@ -59,7 +62,12 @@ def headless_ask(
     async def ask(prompt: str) -> str:
         argv = agent_cfg.headless_argv(prompt, model or None)
         try:
-            code, out, err = await run(argv, repo, timeout=timeout_s, env=safe_env(agent_cfg.env_passthrough))
+            with tempfile.TemporaryDirectory(prefix="orchestra-review-") as scratch:
+                cwd: str | Path = repo
+                if role == "reviewer":
+                    await git(["init", "-q"], scratch)
+                    cwd = scratch
+                code, out, err = await run(argv, cwd, timeout=timeout_s, env=safe_env(agent_cfg.env_passthrough))
         except FileNotFoundError as exc:
             log("worker_not_found")
             raise AskError(f"missing binary {argv[0]} for role {role}") from exc
