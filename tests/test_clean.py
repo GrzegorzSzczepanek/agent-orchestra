@@ -1,6 +1,8 @@
 """`orchestra clean`: remove leftover worktrees and merged orchestra/* branches, never lose work by default."""
 
 import subprocess
+import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from orchestra.cleanup import clean
@@ -94,3 +96,40 @@ async def test_locked_worktree_does_not_stop_the_rest(git_repo):
 def test_cli_outside_a_repo_fails_cleanly(tmp_path, capsys):
     assert cli_main(["clean", "--repo", str(tmp_path)]) == 1
     assert "clean failed" in capsys.readouterr().err
+
+
+@contextmanager
+def _process_in(directory: Path):
+    """A live process whose working directory is `directory`, like an idle agent session."""
+    proc = subprocess.Popen([sys.executable, "-c", "print('up', flush=True); import time; time.sleep(60)"],
+                            cwd=directory, stdout=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout.readline().strip() == "up"
+        yield proc
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+
+
+async def test_worktree_with_a_live_process_is_kept_even_with_force(git_repo):
+    wt = await create_worktree(git_repo, name="agent")
+    with _process_in(wt.path) as proc:
+        for apply in (False, True):
+            rep = await clean(git_repo, apply=apply, force=True, min_age_s=0)
+            assert "in use" in rep.kept[wt.branch] and str(proc.pid) in rep.kept[wt.branch]
+            assert wt.branch not in rep.removed and wt.path.exists()
+    rep = await clean(git_repo, apply=True, min_age_s=0)
+    assert wt.branch in rep.removed and not wt.path.exists()
+
+
+async def test_process_in_a_subdirectory_counts_but_a_sibling_prefix_does_not(git_repo):
+    wt = await create_worktree(git_repo, name="agent")
+    sub = wt.path / "pkg"
+    sub.mkdir()
+    sibling = wt.path.parent / (wt.path.name + "-other")
+    sibling.mkdir()
+    with _process_in(sibling):
+        assert wt.branch in (await clean(git_repo, force=True, min_age_s=0)).removed
+    with _process_in(sub):
+        assert "in use" in (await clean(git_repo, force=True, min_age_s=0)).kept[wt.branch]
