@@ -50,11 +50,14 @@ class RunOptions:
     idle_timeout_s: float = 180  # a worker that prints nothing this long is killed and the task retried (0 disables)
     red_check: bool = True  # test_cmd must fail before the worker's changes (PlanTask.expect_red=false disables it for a task)
     integration_test_cmd: str = ""  # full tests after each merge; on failure the merge is reverted; empty disables
+    rate_limit_retries: int = 3  # waits with exponential backoff before a rate_limited attempt counts as a failure
+    rate_limit_backoff_s: float = 30.0  # first wait; each next wait is 2x longer
 
     def __post_init__(self) -> None:
         self.parallel = max(1, min(3, int(self.parallel)))
         self.discussion_rounds = max(0, min(2, int(self.discussion_rounds)))
         self.max_failures = max(1, int(self.max_failures))
+        self.rate_limit_retries = max(0, int(self.rate_limit_retries))
 
 
 @dataclass
@@ -301,6 +304,7 @@ class Scheduler:
         escalated = False
         tier_strong = task.difficulty == "hard" and self.opt.hard_to_strong and bool(strong)
         tier_failures = 0
+        rate_limit_used = 0  # waits already spent on rate_limited for this task, never reset (also across escalation)
         feedback, prev_diff = "", ""
         rounds_left = self.opt.discussion_rounds if self.reviewer else 0
         last: DelegateResult | None = None
@@ -394,11 +398,22 @@ class Scheduler:
                     self._abort.set()  # the same worker will fail on the next tasks, do not waste time
                 break
 
+            if status == "rate_limited" and self.opt.rate_limit_retries > 0:
+                if rate_limit_used < self.opt.rate_limit_retries:
+                    wait_s = self.opt.rate_limit_backoff_s * 2 ** rate_limit_used
+                    rate_limit_used += 1
+                    self._log("rate_limit_wait", {"task_id": task.id, "worker": worker, "wait_s": wait_s})
+                    await asyncio.sleep(wait_s)
+                    continue  # retried on the same worker, not counted as a tier failure
+                give_up = True  # retries exhausted: rate_limited is final for this tier
+            else:
+                give_up = False
+
             feedback, prev_diff = _feedback(res), res.diff
             tier_failures += 1
             # a task that ran out of turns is too big for this worker: the same worker would burn the same tokens again
             limit = 1 if escalated or status == "max_turns" else self.opt.max_failures
-            if tier_failures >= limit:
+            if tier_failures >= limit or give_up:
                 if not tier_strong and self.opt.escalate and strong and strong != cheap:
                     tier_strong, escalated, tier_failures = True, True, 0
                     out.escalated = True
