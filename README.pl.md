@@ -202,7 +202,7 @@ orch [KATALOG] [--client auto|claude|vibe|opencode|codex|none] [--agents a,b] [-
 scripts/go.sh "cel" [--claude] [--plan-only]   plan i wykonanie jednym poleceniem, bez Claude Code
 ```
 
-`orchestra retry RUN [TASK ...]` ponawia niezakończone zadania zakończonego przebiegu na jego gałęzi integracyjnej (ukończone zadania są już tam scalone); narzędzie MCP `retry_run` robi to samo z klienta. `orchestra eval plan.json --worker A --worker B --repeat 3 --holdout CMD` uruchamia ten sam plan z każdym workerem `--repeat` razy i wypisuje wskaźnik przejść, holdout, liczbę prób, tokeny, koszt i czas. `orchestra clean` to dry run, który wypisuje pozostałe `.orchestra/worktrees` i gałęzie `orchestra/*`, a `orchestra clean --apply` je usuwa (świeże, z niezacommitowanymi zmianami, niescalone i aktualnie wybrane są zachowane, chyba że podasz `--force`).
+`orchestra retry RUN [TASK ...]` ponawia niezakończone zadania zakończonego przebiegu na jego gałęzi integracyjnej (ukończone zadania są już tam scalone); narzędzie MCP `retry_run` robi to samo z klienta. `orchestra eval plan.json --worker A --worker B --repeat 3 --holdout CMD` uruchamia ten sam plan z każdym workerem `--repeat` razy i wypisuje wskaźnik przejść, holdout, liczbę prób, tokeny, koszt i czas. `orchestra clean` to dry run, który wypisuje pozostałe `.orchestra/worktrees` i gałęzie `orchestra/*`, a `orchestra clean --apply` je usuwa (świeże, z niezacommitowanymi zmianami, niescalone i aktualnie wybrane są zachowane, chyba że podasz `--force`, a worktree z działającym procesem jest zawsze zachowany, nawet z `--force`).
 
 ## Struktura
 
