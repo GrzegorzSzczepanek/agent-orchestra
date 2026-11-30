@@ -127,7 +127,8 @@ def build_prompt(task: PlanTask, feedback: str = "", previous_diff: str = "", es
     parts.append("Acceptance criteria:\n" + "\n".join(f"- {a}" for a in task.acceptance))
     parts.append(f"The change is accepted only when this command passes: {task.test_cmd}")
     parts.append("Verify your work with that command only. Do not run the full test suite: other tasks may be unfinished and it wastes time.")
-    parts.append("Work only inside the current directory. Keep the change minimal. Do not commit.")
+    parts.append("Work only with relative paths inside the current directory; never read, write or cd into any other "
+                 "checkout of this repository. Keep the change minimal. Do not commit.")
     if protected:
         parts.append("Do not modify these files: " + ", ".join(protected))
     if escalated:
