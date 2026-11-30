@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .worktree import git, run
+from .worktree import GitError, git, run
 
 
 @dataclass
@@ -77,9 +77,13 @@ async def clean(repo: str | Path, *, apply: bool = False, force: bool = False,
         if not force and not await _is_ancestor(branch, "HEAD", repo):
             report.kept[branch] = "unmerged (not an ancestor of HEAD)"
             continue
-        report.removed.append(branch)
         if apply:
-            if wt_path is not None:
-                await git(["worktree", "remove", "--force", wt_path], repo)
-            await git(["branch", "-D", branch], repo)
+            try:
+                if wt_path is not None:
+                    await git(["worktree", "remove", "--force", wt_path], repo)
+                await git(["branch", "-D", branch], repo)
+            except GitError as exc:  # one broken entry (e.g. a locked worktree) must not stop the rest
+                report.kept[branch] = f"error: {str(exc)[:200]}"
+                continue
+        report.removed.append(branch)
     return report

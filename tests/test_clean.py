@@ -81,3 +81,16 @@ def test_budget_without_limit_says_so(git_repo, capsys):
     assert cli_main(["ledger", "budget", "--repo", str(git_repo)]) == 0
     out = capsys.readouterr().out
     assert "no limit" in out and "of 0.00" not in out
+
+
+async def test_locked_worktree_does_not_stop_the_rest(git_repo):
+    locked = await create_worktree(git_repo, name="a-locked")
+    await git(["worktree", "lock", str(locked.path)], git_repo)
+    await git(["branch", "orchestra/z-old"], git_repo)
+    rep = await clean(git_repo, apply=True, min_age_s=0)
+    assert rep.removed == ["orchestra/z-old"] and rep.kept[locked.branch].startswith("error")
+
+
+def test_cli_outside_a_repo_fails_cleanly(tmp_path, capsys):
+    assert cli_main(["clean", "--repo", str(tmp_path)]) == 1
+    assert "clean failed" in capsys.readouterr().err

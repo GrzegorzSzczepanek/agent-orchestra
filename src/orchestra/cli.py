@@ -400,9 +400,14 @@ def cmd_ledger(args: argparse.Namespace) -> int:
 
 def cmd_clean(args: argparse.Namespace) -> int:
     from .cleanup import clean
+    from .worktree import GitError
 
     repo = Path(args.repo).resolve()
-    report = asyncio.run(clean(repo, apply=args.apply, force=args.force, min_age_s=args.min_age))
+    try:
+        report = asyncio.run(clean(repo, apply=args.apply, force=args.force, min_age_s=args.min_age))
+    except (GitError, OSError) as exc:
+        print(f"clean failed: {exc}", file=sys.stderr)
+        return 1
     action = "removed" if args.apply else "would remove"
     for branch in report.removed:
         print(f"{action}: {branch}")
