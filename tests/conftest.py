@@ -20,3 +20,9 @@ def git_repo(tmp_path: Path) -> Path:
     g("add", "-A")
     g("commit", "-q", "-m", "init")
     return repo
+
+
+@pytest.fixture(autouse=True)
+def _no_desktop_notifications(monkeypatch):
+    """CLI and MCP runs notify by default: the test suite must stay silent."""
+    monkeypatch.setenv("ORCHESTRA_NOTIFY", "0")

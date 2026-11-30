@@ -17,12 +17,13 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from graphlib import TopologicalSorter
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol, Sequence
 
 from .config import Config
 from .commandcode import fresh_tokens, summarize_frame
 from .delegate import DelegateResult, delegate
-from .plan import Plan, PlanTask
+from .notify import notify
+from .plan import Plan, PlanTask, protected_paths
 from .store import EventStore
 from .ledger import budget_state, record_task
 from .worktree import GitError, Worktree, create_worktree, git, remove_worktree, run, safe_env
@@ -50,11 +51,16 @@ class RunOptions:
     idle_timeout_s: float = 180  # a worker that prints nothing this long is killed and the task retried (0 disables)
     red_check: bool = True  # test_cmd must fail before the worker's changes (PlanTask.expect_red=false disables it for a task)
     integration_test_cmd: str = ""  # full tests after each merge; on failure the merge is reverted; empty disables
+    rate_limit_retries: int = 3  # waits with exponential backoff before a rate_limited attempt counts as a failure
+    rate_limit_backoff_s: float = 30.0  # first wait; each next wait is 2x longer
+    base: str = "HEAD"  # base of the integration worktree; a retry run passes the previous integration branch
+    notify: bool = False  # desktop notification at the end of the run
 
     def __post_init__(self) -> None:
         self.parallel = max(1, min(3, int(self.parallel)))
         self.discussion_rounds = max(0, min(2, int(self.discussion_rounds)))
         self.max_failures = max(1, int(self.max_failures))
+        self.rate_limit_retries = max(0, int(self.rate_limit_retries))
 
 
 @dataclass
@@ -113,20 +119,29 @@ class RunReport:
     def render(self) -> str:
         lines = [f"Run {self.run_id}, integration branch: {self.integration_branch}"]
         for o in self.outcomes.values():
-            extra = " (escalated)" if o.escalated else ""
+            extras = []
+            if o.escalated:
+                extras.append("escalated")
+            if o.review_unresolved:
+                extras.append("review remarks unresolved")
+            extra = f" ({', '.join(extras)})" if extras else ""
             lines.append(f"  [{o.status}] {o.id}: {len(o.attempts)} attempts, {o.tokens} tokens{extra}"
                          + (f", {o.error}" if o.error else ""))
         return "\n".join(lines)
 
 
-def build_prompt(task: PlanTask, feedback: str = "", previous_diff: str = "", escalated: bool = False) -> str:
+def build_prompt(task: PlanTask, feedback: str = "", previous_diff: str = "", escalated: bool = False,
+                 protected: Sequence[str] = ()) -> str:
     parts = [f"Task `{task.id}`:\n{task.description}"]
     if task.files:
         parts.append("Files to touch: " + ", ".join(task.files))
     parts.append("Acceptance criteria:\n" + "\n".join(f"- {a}" for a in task.acceptance))
     parts.append(f"The change is accepted only when this command passes: {task.test_cmd}")
     parts.append("Verify your work with that command only. Do not run the full test suite: other tasks may be unfinished and it wastes time.")
-    parts.append("Work only inside the current directory. Keep the change minimal. Do not commit.")
+    parts.append("Work only with relative paths inside the current directory; never read, write or cd into any other "
+                 "checkout of this repository. Keep the change minimal. Do not commit.")
+    if protected:
+        parts.append("Do not modify these files: " + ", ".join(protected))
     if escalated:
         parts.append("Previous cheaper attempts failed, you are the escalation. Fix the root cause.")
     if feedback:
@@ -197,7 +212,8 @@ class Scheduler:
                               timeout_s=self.opt.timeout_s, idle_timeout_s=self.opt.idle_timeout_s or None,
                               keep_worktree=True, cwd=task.cwd,
                               on_line=self._step_logger(task, worker),
-                              red_check=self.opt.red_check and task.expect_red)
+                              red_check=self.opt.red_check and task.expect_red,
+                              protected=protected_paths(task, self.repo))
 
     # --- control from the TUI via the message inbox ---
     def _hints(self, task_id: str) -> str:
@@ -296,6 +312,7 @@ class Scheduler:
         escalated = False
         tier_strong = task.difficulty == "hard" and self.opt.hard_to_strong and bool(strong)
         tier_failures = 0
+        rate_limit_used = 0  # waits already spent on rate_limited for this task, never reset (also across escalation)
         feedback, prev_diff = "", ""
         rounds_left = self.opt.discussion_rounds if self.reviewer else 0
         last: DelegateResult | None = None
@@ -327,7 +344,7 @@ class Scheduler:
             agent_cfg = self.config.agents.get(worker)
             model = (self.opt.model if worker == self._worker() and self.opt.model else
                      (agent_cfg.resolve_model() if agent_cfg is not None else ""))
-            prompt = build_prompt(task, feedback, prev_diff, escalated)
+            prompt = build_prompt(task, feedback, prev_diff, escalated, protected=protected_paths(task, self.repo))
             self._log("attempt_start", {"task_id": task.id, "attempt": self._attempt_no[task.id], "worker": worker,
                                         "model": model, "escalated": escalated, "prompt": prompt[:8000],
                                         "streams": bool(agent_cfg and agent_cfg.streams_output)})
@@ -389,11 +406,22 @@ class Scheduler:
                     self._abort.set()  # the same worker will fail on the next tasks, do not waste time
                 break
 
+            if status == "rate_limited" and self.opt.rate_limit_retries > 0:
+                if rate_limit_used < self.opt.rate_limit_retries:
+                    wait_s = self.opt.rate_limit_backoff_s * 2 ** rate_limit_used
+                    rate_limit_used += 1
+                    self._log("rate_limit_wait", {"task_id": task.id, "worker": worker, "wait_s": wait_s})
+                    await asyncio.sleep(wait_s)
+                    continue  # retried on the same worker, not counted as a tier failure
+                give_up = True  # retries exhausted: rate_limited is final for this tier
+            else:
+                give_up = False
+
             feedback, prev_diff = _feedback(res), res.diff
             tier_failures += 1
             # a task that ran out of turns is too big for this worker: the same worker would burn the same tokens again
             limit = 1 if escalated or status == "max_turns" else self.opt.max_failures
-            if tier_failures >= limit:
+            if tier_failures >= limit or give_up:
                 if not tier_strong and self.opt.escalate and strong and strong != cheap:
                     tier_strong, escalated, tier_failures = True, True, 0
                     out.escalated = True
@@ -415,11 +443,12 @@ class Scheduler:
     # --- whole plan ---
     async def run(self, plan: Plan) -> RunReport:
         self._plan = plan
-        self._integ = await create_worktree(self.repo, name=f"run-{self.run_id}", base="HEAD")
+        self._integ = await create_worktree(self.repo, name=f"run-{self.run_id}", base=self.opt.base)
         self._log("run_start", {"goal": plan.goal, "tasks": len(plan.tasks), "parallel": self.opt.parallel,
                                 "integration_branch": self._integ.branch,
                                 "plan": [{"id": t.id, "difficulty": t.difficulty, "depends_on": t.depends_on,
-                                          "description": t.description[:120]} for t in plan.tasks]})
+                                          "description": t.description[:120]} for t in plan.tasks],
+                                "tasks_full": [t.model_dump() for t in plan.tasks]})
         if self.opt.integration_test_cmd.strip():
             bad = await self._integration_check()
             if bad:  # the base is already red: every merge would be reverted, so do not start
@@ -485,6 +514,9 @@ class Scheduler:
         self._log("run_end", {"ok": report.ok, "integration_branch": report.integration_branch,
                               "done": done, "total": len(outcomes),
                               "first_error": first_err})
+        if self.opt.notify:
+            await asyncio.to_thread(notify, f"orchestra run {self.run_id}",
+                                    f"{done}/{len(outcomes)} tasks done, branch {report.integration_branch}")
         return report
 
 

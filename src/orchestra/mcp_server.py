@@ -13,7 +13,7 @@ from .config import Config, load_config
 from .delegate import _missing_test_binary, delegate as run_delegate
 from .ledger import budget_state
 from .plan import Plan, PlanTask, preflight
-from .agents_io import headless_ask, make_reviewer
+from .agents_io import council_reviewer, headless_ask, make_reviewer
 from .progress import build_runs
 from .scheduler import RunOptions, RunReport, Scheduler
 from .staleness import RUNNING
@@ -95,6 +95,7 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         review_rounds: int = 0,
         integration_test_cmd: str = "",
         red_check: bool = True,
+        council: list[str] | None = None,
     ) -> dict[str, Any]:
         """Runs a task plan (DAG) with cheap workers in the background and returns a run_id right away.
 
@@ -115,6 +116,10 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         review_rounds 1 to 2: after green tests the reviewer role judges the diff and its remarks go back to the worker
         (uses the reviewer role's quota, its agent is changed in the TUI). The reviewer and worker conversation is
         visible in the TUI inbox row. Progress shows in the TUI next to you (orch), run_status returns the state.
+        council: a list of agent names (for example ["claude", "opencode"]) that review every diff independently of
+        each other, ideally agents from different vendors; their remarks are merged and go back to the worker
+        (review_rounds 0 then means 1). Use it for risky tasks; it costs the quota of each council member.
+        Unknown or not installed names return {'error': 'config_error', 'message': ...} and nothing is started.
         """
         if (blocked := budget_block()) is not None:
             return blocked
@@ -126,16 +131,54 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         plan = Plan(goal=goal, tasks=tasks)
         if problems := preflight(plan, default_repo):
             return {"error": "config_error", "message": "preflight failed, run not started", "problems": problems}
+        members = council or []
+        if members:
+            bad = [n for n in members if n not in cfg.agents or not cfg.agents[n].is_available()]
+            if bad:
+                return {"error": "config_error",
+                        "message": f"unknown or not installed council members: {', '.join(bad)} "
+                                   f"(agents: {', '.join(cfg.agents)})"}
+        rounds = review_rounds if review_rounds > 0 or not members else 1  # a council reviews at least once
         opts = RunOptions(parallel=parallel, escalate=False, worker=worker, model=model,
                           token_budget=token_budget, timeout_s=timeout_s, idle_timeout_s=idle_timeout_s,
-                          discussion_rounds=review_rounds,
-                          integration_test_cmd=integration_test_cmd, red_check=red_check)
-        reviewer = (make_reviewer(headless_ask(cfg, "reviewer", default_repo, store=store))
-                    if opts.discussion_rounds else None)
+                          discussion_rounds=rounds,
+                          integration_test_cmd=integration_test_cmd, red_check=red_check, notify=True)
+        if members:
+            reviewer = council_reviewer(cfg, members, default_repo, store=store) if rounds else None
+        else:
+            reviewer = (make_reviewer(headless_ask(cfg, "reviewer", default_repo, store=store))
+                        if rounds else None)
         sched = Scheduler(cfg, default_repo, store, opts, reviewer=reviewer)
         runs[sched.run_id] = (sched, asyncio.create_task(sched.run(plan)))
         out: dict[str, Any] = {"run_id": sched.run_id, "tasks": [t.id for t in plan.tasks], "order": plan.order(),
                                "next": "call run_status(run_id, wait_s=60) until finished=true"}
+        if (message := RUNNING.stale_message()):
+            out["warning"] = message
+        return out
+
+    @mcp.tool
+    async def retry_run(run_id: str, task_ids: list[str] | None = None, worker: str = "") -> dict[str, Any]:
+        """Retries the unfinished tasks of a finished run_plan run in the background and returns a new run_id.
+
+        Rebuilds the plan from the run_start event: task_ids limits the retry to the given tasks (default: all
+        tasks whose status is not done), dependencies on done tasks are dropped. The new run builds on the
+        previous run's integration branch (the finished tasks are already merged there). Returns the same shape
+        as run_plan; on a RetryError (unknown run, task already done, missing plan, integration branch gone)
+        returns {'error': 'retry_error', 'message': ...}.
+        """
+        if (blocked := budget_block()) is not None:
+            return blocked
+        cfg.reload_overrides(default_repo)  # roles and models chosen in the TUI
+        from .retry import RetryError, retry_plan
+        try:
+            plan, base = retry_plan(store, default_repo, run_id, task_ids)
+        except RetryError as exc:
+            return {"error": "retry_error", "message": str(exc)}
+        opts = RunOptions(base=base, escalate=False, worker=worker, notify=True)
+        sched = Scheduler(cfg, default_repo, store, opts)
+        runs[sched.run_id] = (sched, asyncio.create_task(sched.run(plan)))
+        out: dict[str, Any] = {"run_id": sched.run_id, "tasks": [t.id for t in plan.tasks], "order": plan.order(),
+                               "base": base, "next": "call run_status(run_id, wait_s=60) until finished=true"}
         if (message := RUNNING.stale_message()):
             out["warning"] = message
         return out

@@ -40,15 +40,43 @@ def find_nvm_node(root: Path | None = None, minimum: int = MIN_MAJOR) -> Path | 
     return versions[0] / "bin" if versions else None
 
 
+def find_nvm_binary(name: str, root: Path | None = None, minimum: int = MIN_MAJOR) -> Path | None:
+    """bin directory of the newest nvm Node version >= minimum that contains `name`."""
+    base = (root or Path(os.environ.get("NVM_DIR", Path.home() / ".nvm"))) / "versions" / "node"
+    if not base.is_dir():
+        return None
+    versions = sorted((d for d in base.iterdir() if _major(d.name) >= minimum and (d / "bin" / name).exists()),
+                      key=lambda d: [int(x) for x in re.findall(r"\d+", d.name)], reverse=True)
+    return versions[0] / "bin" if versions else None
+
+
+def _append_agent_bins() -> None:
+    """Append the nvm bin holding claude / claude-agent-acp to PATH when the binary is not found anywhere."""
+    path = os.environ.get("PATH", "")
+    parts = path.split(os.pathsep) if path else []
+    for name in ("claude", "claude-agent-acp"):
+        if shutil.which(name) is not None:
+            continue
+        found = find_nvm_binary(name)
+        if found is None or str(found) in parts:
+            continue
+        path = f"{path}{os.pathsep}{found}" if path else str(found)
+        parts.append(str(found))
+        os.environ["PATH"] = path
+
+
 def ensure_node() -> str:
     """When the default Node is too old or `cmd` is not on PATH, prepend the nvm bin (Node >= 22) to PATH.
 
     Return the prepended directory or "".
     """
     if current_node_major() >= MIN_MAJOR and shutil.which("cmd"):
+        _append_agent_bins()
         return ""
     found = find_nvm_node()
     if found is None:
+        _append_agent_bins()
         return ""
     os.environ["PATH"] = f"{found}{os.pathsep}{os.environ.get('PATH', '')}"
+    _append_agent_bins()
     return str(found)

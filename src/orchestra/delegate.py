@@ -6,6 +6,7 @@ The "fake" worker writes files from `fake_files` and is used for tests without i
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -19,13 +20,13 @@ from typing import Any, Callable
 from .commandcode import (HeadlessResult, fresh_tokens, mask_secrets, parse_headless_output, parse_vibe_export,
                          status_for_exit_code, turn_usage)
 from .config import Config, ModelRequired
-from .worktree import (IdleTimeout, StopWorker, Worktree, create_worktree, diff, remove_byproducts, remove_worktree,
-                      run, safe_env)
+from .worktree import (IdleTimeout, StopWorker, Worktree, create_worktree, diff, git, remove_byproducts,
+                      remove_worktree, run, safe_env)
 
 
 @dataclass
 class DelegateResult:
-    # ok | tests_failed | worker_failed | worker_not_found | timeout | config_error
+    # ok | tests_failed | worker_failed | worker_not_found | timeout | config_error | protected_modified | escaped_worktree
     # statuses from worker exit codes: max_turns | insufficient_credits | auth_failed | rate_limited |
     # connection_error | server_error | permission_denied | no_response | interrupted
     status: str
@@ -62,6 +63,14 @@ def _tail(text: str, limit: int = 4000) -> str:
 _LIMIT_STOP = re.compile(r"Stopped:\s*(turn_limit|token_limit|price_limit|deadline)\b")
 
 
+def _norm_rel(p: str) -> str:
+    """Normalize a repo-relative path for comparison: posix separators, no leading './'."""
+    p = p.replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
 def _missing_test_binary(test_cmd: str, workdir: Path) -> str:
     """Name of the first command in test_cmd if it cannot be run (otherwise an empty string)."""
     try:
@@ -75,6 +84,45 @@ def _missing_test_binary(test_cmd: str, workdir: Path) -> str:
         path = Path(exe) if Path(exe).is_absolute() else workdir / exe
         return "" if path.is_file() and os.access(path, os.X_OK) else exe
     return "" if shutil.which(exe) else exe
+
+
+async def _snapshot_checkout(repo: Path) -> dict[str, tuple[str, str | None]]:
+    """Snapshot of the main checkout: for every `git status --porcelain -z --untracked-files=all` path
+    (relative to repo) the status code plus a hash of the file content. Paths under .orchestra/ are ignored."""
+    out = await git(["status", "--porcelain", "-z", "--untracked-files=all"], repo)
+    snap: dict[str, tuple[str, str | None]] = {}
+    fields = out.split("\0")
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if not entry:
+            continue
+        status, rel = entry[:2], _norm_rel(entry[3:])
+        if status[0] in "RC":  # rename/copy: the source path is a separate NUL-terminated field
+            i += 1
+        if rel == ".orchestra" or rel.startswith(".orchestra/"):
+            continue
+        try:
+            digest: str | None = hashlib.sha256((repo / rel).read_bytes()).hexdigest()
+        except OSError:
+            digest = None
+        snap[rel] = (status, digest)
+    return snap
+
+
+def _escaped_paths(before: dict[str, tuple[str, str | None]], after: dict[str, tuple[str, str | None]],
+                   output: str, repo: str | Path) -> list[str]:
+    """Paths whose snapshot entry changed AND whose absolute path (under str(repo) and repo.resolve())
+    occurs in the worker's raw output. Changes the worker never mentioned are not blamed on it."""
+    roots = {str(Path(repo)), str(Path(repo).resolve())}
+    escaped = []
+    for rel in sorted(set(before) | set(after)):
+        if before.get(rel) == after.get(rel):
+            continue
+        if any(str(Path(root) / rel) in output for root in roots):
+            escaped.append(rel)
+    return escaped
 
 
 async def delegate(
@@ -94,6 +142,7 @@ async def delegate(
     cwd: str = "",
     on_line: Callable[[str], None] | None = None,
     red_check: bool = False,
+    protected: list[str] | None = None,
 ) -> DelegateResult:
     """Creates a worktree, runs the worker headless, runs test_cmd and returns the diff."""
     worker = worker or config.role_name("implementer")
@@ -158,6 +207,7 @@ async def delegate(
                     if token_limit > 0 and fresh_tokens(turns_usage) >= token_limit:
                         raise StopWorker(f"token limit {token_limit} reached ({fresh_tokens(turns_usage)} fresh tokens so far)")
 
+                before_snap = await _snapshot_checkout(Path(repo).resolve())
                 try:
                     code, out, err = await run(argv, workdir, timeout=timeout_s, on_line=on_worker_line,
                                                env=safe_env(agent.env_passthrough),
@@ -173,6 +223,17 @@ async def delegate(
                     return res
                 except asyncio.TimeoutError:
                     res.status, res.error = "timeout", f"Worker exceeded {timeout_s}s"
+                    return res
+                # a worker that edited the main checkout through absolute paths escaped its worktree;
+                # never revert anything there, just reject the result
+                escaped = _escaped_paths(before_snap, await _snapshot_checkout(Path(repo).resolve()),
+                                         out + "\n" + err, repo)
+                if escaped:
+                    res.status = "escaped_worktree"
+                    res.worker_exit_code = code
+                    res.error = ("Escaped the worktree, touched the main checkout: " + ", ".join(escaped) +
+                                 ". Use relative paths inside your working directory only; never read, write or cd "
+                                 "into any other checkout of this repository.")
                     return res
                 res.worker_exit_code = code
                 hr: HeadlessResult = parse_headless_output(out)
@@ -202,6 +263,17 @@ async def delegate(
                 if export_dir:
                     shutil.rmtree(export_dir, ignore_errors=True)
 
+        if protected and res.status == "ok":
+            # the worker must not edit the files that judge it (tests, specs): check before test_cmd runs
+            await remove_byproducts(wt.path)
+            await git(["add", "-A"], wt.path)
+            changed_out = await git(["diff", "--cached", "--name-only", "--no-renames", "-z", wt.base], wt.path)
+            changed = {p for p in changed_out.split("\0") if p}
+            hit = sorted(changed & {_norm_rel(p) for p in protected})
+            if hit:
+                res.status = "protected_modified"
+                res.error = ("Protected files must not be changed: " + ", ".join(hit) +
+                             ". These files judge the task; change only the files the task asks for.")
         if test_cmd and res.status == "ok":
             tcode, tout, terr = await run(shlex.split(test_cmd), workdir, timeout=timeout_s,
                                           env=safe_env(config.test_env_passthrough))

@@ -151,6 +151,9 @@ def _add_health(rep: Report) -> None:
     elif smoke.detail.startswith("rate_limited"):
         rep.add(HEALTH, WARN, "rate limited (temporary)",
                 "wait a moment and rerun `orchestra doctor --smoke`; rate_limited is not a configuration error")
+    elif smoke.detail.startswith("max_turns"):
+        rep.add(HEALTH, PASS,
+                "login, credits and rate limit OK (the short request stopped at the turn limit)")
     elif smoke.detail.startswith("auth_failed"):
         rep.add(HEALTH, FAIL, "authentication failed", "run `cmd login` and rerun the diagnostics")
     else:
