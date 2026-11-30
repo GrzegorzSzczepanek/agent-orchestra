@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable, Protocol, Sequence
 from .config import Config
 from .commandcode import fresh_tokens, summarize_frame
 from .delegate import DelegateResult, delegate
+from .notify import notify
 from .plan import Plan, PlanTask, protected_paths
 from .store import EventStore
 from .ledger import budget_state, record_task
@@ -53,6 +54,7 @@ class RunOptions:
     rate_limit_retries: int = 3  # waits with exponential backoff before a rate_limited attempt counts as a failure
     rate_limit_backoff_s: float = 30.0  # first wait; each next wait is 2x longer
     base: str = "HEAD"  # base of the integration worktree; a retry run passes the previous integration branch
+    notify: bool = False  # desktop notification at the end of the run
 
     def __post_init__(self) -> None:
         self.parallel = max(1, min(3, int(self.parallel)))
@@ -117,7 +119,12 @@ class RunReport:
     def render(self) -> str:
         lines = [f"Run {self.run_id}, integration branch: {self.integration_branch}"]
         for o in self.outcomes.values():
-            extra = " (escalated)" if o.escalated else ""
+            extras = []
+            if o.escalated:
+                extras.append("escalated")
+            if o.review_unresolved:
+                extras.append("review remarks unresolved")
+            extra = f" ({', '.join(extras)})" if extras else ""
             lines.append(f"  [{o.status}] {o.id}: {len(o.attempts)} attempts, {o.tokens} tokens{extra}"
                          + (f", {o.error}" if o.error else ""))
         return "\n".join(lines)
@@ -507,6 +514,9 @@ class Scheduler:
         self._log("run_end", {"ok": report.ok, "integration_branch": report.integration_branch,
                               "done": done, "total": len(outcomes),
                               "first_error": first_err})
+        if self.opt.notify:
+            await asyncio.to_thread(notify, f"orchestra run {self.run_id}",
+                                    f"{done}/{len(outcomes)} tasks done, branch {report.integration_branch}")
         return report
 
 

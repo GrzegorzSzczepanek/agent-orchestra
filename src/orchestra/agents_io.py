@@ -8,9 +8,10 @@ from typing import Awaitable, Callable
 from .acp_client import AgentSession, reject_all
 from .commandcode import mask_secrets, parse_headless_output
 from .config import Config
+from .council import make_council_reviewer
 from .delegate import DelegateResult
 from .plan import PlanTask
-from .scheduler import Verdict
+from .scheduler import Reviewer, Verdict
 from .store import EventStore
 from .worktree import git, run, safe_env
 
@@ -26,30 +27,39 @@ def headless_ask(
     role: str,
     repo: str | Path,
     *,
+    agent: str = "",
     model: str = "",
     timeout_s: float = 600,
     store: EventStore | None = None,
 ) -> Ask:
     """Question to a role's agent via its headless command (e.g. `claude -p ... --output-format json`).
 
+    With `agent` the question goes to that agent by name instead of the role's agent (used by the
+    review council); the role_attempt event keeps the role and adds the agent name.
     When a store is passed, each call is written to SQLite as `role_attempt` with tokens and cost,
     so the cost table also covers the planner and reviewer.
     """
-    agent = config.agent_for_role(role)
+    if agent:
+        if agent not in config.agents:
+            raise ValueError(f"unknown agent {agent!r}, known agents: {', '.join(config.agents)}")
+        agent_cfg = config.agents[agent]
+    else:
+        agent_cfg = config.agent_for_role(role)
 
     def log(status: str, hr=None) -> None:
         if store is None:
             return
         usage = (hr.usage if hr else {}) or {}
-        store.add_event(f"role:{role}", "role_attempt", {"role": role, "status": status, "cache_read": int(usage.get("cache_read", 0)),
+        store.add_event(f"role:{role}", "role_attempt", {"role": role, "agent": agent_cfg.name, "status": status,
+                         "cache_read": int(usage.get("cache_read", 0)),
                          "cache_write": int(usage.get("cache_write", 0))},
                         tokens_in=int(usage.get("tokens_in", 0)), tokens_out=int(usage.get("tokens_out", 0)),
                         cost=float(hr.cost_usd if hr else 0.0))
 
     async def ask(prompt: str) -> str:
-        argv = agent.headless_argv(prompt, model or None)
+        argv = agent_cfg.headless_argv(prompt, model or None)
         try:
-            code, out, err = await run(argv, repo, timeout=timeout_s, env=safe_env(agent.env_passthrough))
+            code, out, err = await run(argv, repo, timeout=timeout_s, env=safe_env(agent_cfg.env_passthrough))
         except FileNotFoundError as exc:
             log("worker_not_found")
             raise AskError(f"missing binary {argv[0]} for role {role}") from exc
@@ -115,3 +125,19 @@ def make_reviewer(ask: Ask) -> Callable[[PlanTask, DelegateResult], Awaitable[Ve
         return parse_verdict((await ask(prompt)).strip())
 
     return review
+
+
+def council_reviewer(config: Config, names: list[str], repo: str | Path, *,
+                     store: EventStore | None = None, timeout_s: float = 600) -> Reviewer:
+    """A review council: every named agent reviews the diff independently (headless), remarks are merged.
+
+    Unknown names and agents whose binary is not installed raise a ValueError naming them.
+    """
+    bad = [n for n in names if n not in config.agents or not config.agents[n].is_available()]
+    if bad:
+        raise ValueError(f"unknown or not installed council members: {', '.join(bad)} "
+                         f"(agents: {', '.join(config.agents)})")
+    members = {name: make_reviewer(headless_ask(config, "reviewer", repo, agent=name,
+                                                store=store, timeout_s=timeout_s))
+               for name in names}
+    return make_council_reviewer(members)
