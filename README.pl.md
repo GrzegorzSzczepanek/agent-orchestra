@@ -61,7 +61,7 @@ cd ~/jakies/repo && orch
 
 Model workera: `default_model` w `agents.toml` (domyślnie `deepseek/deepseek-v4.1-flash`), zmienna `ORCHESTRA_CMD_MODEL` ma pierwszeństwo. Lista modeli: `cmd --list-models`.
 
-> **Node.** `cmd` i adapter ACP wymagają Node 22 lub nowszego. `orchestra`, `orchestra-mcp`, `orchestra-client` i `orchestra-tui` same dopisują do PATH Node 22+ z nvm, gdy domyślny jest starszy albo `cmd` nie jest w PATH.
+> **Node.** `cmd` i adapter ACP wymagają Node 22 lub nowszego. `orchestra`, `orchestra-mcp`, `orchestra-client` i `orchestra-tui` same dopisują do PATH Node 22+ z nvm, gdy domyślny jest starszy albo `cmd` nie jest w PATH. Gdy brakuje `claude` albo `claude-agent-acp`, do PATH dopisywany jest też katalog bin wersji Node z nvm, która go ma, więc `claude` zainstalowany pod inną wersją Node z nvm jest nadal znajdowany.
 
 ## Bez Claude'a i z innymi providerami
 
@@ -146,14 +146,16 @@ Workery z `run_plan` to jednorazowe wywołania `cmd -p`, więc nie rozmawiają w
 | --- | --- |
 | `run_plan(goal, tasks, parallel, review_rounds, ...)` | wykonuje plan zadań (DAG) workerami w tle, zwraca `run_id` od razu |
 | `run_status(run_id, wait_s)` | stan zadań, po zakończeniu raport i gałąź `orchestra/run-<id>` do recenzji |
+| `retry_run(run_id, task_ids, worker)` | ponawia niezakończone zadania zakończonego przebiegu na jego gałęzi integracyjnej, zwraca nowy `run_id` |
 | `delegate(prompt, test_cmd, ...)` | pojedyncze proste zadanie w osobnym worktree z diffem i wynikiem testów |
 | `post_message`, `read_inbox`, `list_agents` | skrzynka wiadomości między agentami |
 
-Zadanie w `run_plan`: `id`, `description`, `files`, `acceptance`, `test_cmd` (komenda bez powłoki, np. `pytest -q tests/test_x.py`), `cwd` (podkatalog repo, w którym działa worker i test), `difficulty` (`easy`, `medium`, `hard`), `depends_on`. Workery startują z zacommitowanego `HEAD`, więc niezacommitowane zmiany są dla nich niewidoczne (launcher `orch` ostrzega o nich).
+Zadanie w `run_plan`: `id`, `description`, `files`, `spec_files` (testy lub specyfikacje napisane dla niego przez planistę, używane do szacunku kosztu w rejestrze i chronione przed workerem), `acceptance`, `test_cmd` (komenda bez powłoki, np. `pytest -q tests/test_x.py`), `cwd` (podkatalog repo, w którym działa worker i test), `difficulty` (`easy`, `medium`, `hard`), `depends_on`. Workery startują z zacommitowanego `HEAD`, więc niezacommitowane zmiany są dla nich niewidoczne (launcher `orch` ostrzega o nich).
 
 ## Hierarchia kosztowa i zabezpieczenia
 
 - **Bramka testów:** `test_cmd` musi przejść, zanim gałąź zadania zostanie scalona. Konflikt scalenia liczy się jak porażka.
+- **Chronione pliki:** `protected_modified` odrzuca próbę przed uruchomieniem testu, gdy worker zmienił plik, który go ocenia: `spec_files` zadania oraz istniejące pliki testów wymienione w `test_cmd` (ścieżki z `files` są dozwolone, chyba że są też w `spec_files`).
 - **Eskalacja:** po 2 kolejnych porażkach taniego workera zadanie dostaje jedną próbę od roli `planner` (w CLI `orchestra run`). W `run_plan` z Claude Code eskalacja jest wyłączona: nieudane zadanie wraca do Claude'a.
 - **Budżet:** limit tokenów (domyślnie 400 tys.) i opcjonalnie kosztu na zadanie, liczone z logu SQLite.
 - **Kontrola test_cmd:** gdy programu z `test_cmd` nie ma w PATH, zadanie zatrzymuje się, zanim worker zużyje tokeny.
@@ -164,7 +166,10 @@ Zadanie w `run_plan`: `id`, `description`, `files`, `acceptance`, `test_cmd` (ko
 - **Budżet sesji:** `orchestra ledger budget --set 1.0` rozpoczyna sesję z limitem w USD na wydatki workerów. Koszt jest szacowany z tokenów i pól `price_in_per_mtok` oraz `price_out_per_mtok` w `agents.toml` (stawka szczytu, bez rabatu za cache, więc to górna granica). Po osiągnięciu limitu `run_plan` i `delegate` odmawiają startu, a działające zadania kończą się jako `over_budget`. `orchestra ledger budget --check` kończy się kodem 3, gdy limit jest przekroczony.
 - **Rejestr delegacji:** każde zadanie z runu zapisuje się automatycznie (`pending` po sukcesie, `rejected` po porażce). Po przeglądzie `orchestra ledger add RUN --outcome accepted` oznacza wszystkie oczekujące naraz. Szacunek specyfikacji liczy opis, kryteria i pliki z pola `spec_files` zadania (testy lub specyfikacje napisane dla niego przez planistę). `orchestra ledger add RUN TASK --outcome accepted|fixed|rejected` zapisuje, ile mocny model zużył na specyfikację i recenzję (szacowane jako znaki podzielone przez 4) obok tokenów workera. `orchestra ledger show` wypisuje tabelę i proponowany próg: deleguj, gdy oczekiwany diff jest większy niż średni narzut podzielony przez wskaźnik akceptacji.
 - **Błędy krytyczne** (zła konfiguracja, brak logowania, brak kredytów) kończą zadanie bez ponawiania i zatrzymują resztę przebiegu.
+- **Wyjście z worktree:** główny checkout jest fotografowany przed i po każdej próbie. Plik w nim, który się zmienił i którego ścieżka bezwzględna pojawia się w surowym wyjściu workera, kończy próbę jako `escaped_worktree`. Nic w głównym checkoutcie nie jest wycofywane, wynik jest tylko odrzucany; wykrycie opiera się na ścieżce bezwzględnej w wyjściu, więc cicha zmiana nie jest przypisywana workerowi.
 - **Recenzent:** `review_rounds` 1 do 2 po zielonych testach. Badania nad debatą wieloagentową dają mieszane wyniki i wyższy koszt, więc domyślnie jest wyłączona.
+- **Rada recenzentów:** `--council claude,vibe` (albo `council` w `run_plan`) sprawia, że kilku agentów recenzuje każdy diff niezależnie, bez debaty: każdy ocenia po swojemu, a odrzucające uwagi są łączone i wracają do workera (`--rounds 0` znaczy wtedy 1). Kosztuje to limit każdego członka, a nieznany lub niezainstalowany członek zatrzymuje przebieg.
+- **Powiadomienie:** CLI pokazuje powiadomienie pulpitu po zakończeniu przebiegu (`--no-notify` je wyłącza, `ORCHESTRA_NOTIFY=0` wyłącza je wszędzie, także w `run_plan`). Działa best effort i nigdy nie psuje przebiegu.
 - **Środowisko:** worker `cmd` dostaje `--yolo`, bo izolacją jest worktree. Nie uruchamiaj go na repozytorium z sekretami, których worker nie powinien widzieć. Agenci (ACP i headless) dostają okrojone środowisko, więc sekrety trzeba wymienić jawnie w `env_passthrough`, a zmienne potrzebne `test_cmd` w `test_env_passthrough` na najwyższym poziomie pliku. Ogranicza to tylko zmienne środowiskowe: worker nadal może czytać pliki dostępne dla Twojego użytkownika, także te w `HOME`. Sekrety w logu zdarzeń są maskowane na tyle, na ile rozpoznają je wzorce, a plik logu może czytać tylko właściciel.
 
 Realny koszt: pojedyncza próba workera w prawdziwych zadaniach zużywa rzędu 50 do 170 tys. tokenów wejścia (głównie kontekst i cache), a stały narzut `cmd -p` to około 15 tys. tokenów. Opłaca się to dla zadań z jasnym testem i 1 do 3 plikami, a nie dla jednolinijkowych poprawek.
@@ -172,6 +177,8 @@ Realny koszt: pojedyncza próba workera w prawdziwych zadaniach zużywa rzędu 5
 ## Limity Command Code
 
 `cmd` kończy się kodem 5 (`rate_limited`), gdy trafisz na limit w oknie czasowym, a kodem 10 (`insufficient_credits`), gdy skończy się plan albo kredyty. Żaden z nich nie jest błędem konfiguracji: poczekaj na reset okna (plan Go: 3 USD na 5 h, 6 USD na 7 dni, 10 USD na miesiąc) albo doładuj konto i uruchom zadanie ponownie.
+
+`rate_limited` jest ponawiany na tym samym workerze z wykładniczym backoffem: do 3 ponowień, z oczekiwaniem 30 s, 60 s, 120 s. Te oczekiwania nie liczą się jako porażki, więc nie przybliżają zadania do eskalacji. Gdy ponowienia się skończą, próba liczy się jak zwykła porażka, a zadanie kończy się jako nieudane albo eskaluje raz.
 
 `orchestra doctor` pokazuje oba w sekcji `commandcode health`: zielony oznacza, że login, kredyty i limit są w porządku, żółty oznacza rate limit albo brak weryfikacji, czerwony oznacza brak logowania, brak kredytów albo zepsutą konfigurację, każdy z podpowiedzią, co zrobić. `orchestra doctor --smoke` wysyła jedno krótkie zapytanie, które naprawdę sprawdza login, kredyty i limit; bez niego sekcja zostaje żółta, bo domyślnie doctor nic nie wydaje.
 
@@ -182,7 +189,10 @@ Realny koszt: pojedyncza próba workera w prawdziwych zadaniach zużywa rzędu 5
 ```
 orchestra doctor [--smoke] [--model ID]        diagnostyka: cmd, logowanie, modele, headless, ACP, inni agenci
 orchestra plan "cel" [--out plan.json]         rola planner układa DAG zadań w JSON
-orchestra run plan.json [--parallel 2] [--rounds 0] [--token-budget 400000]
+orchestra run plan.json [--parallel 2] [--rounds 0] [--token-budget 400000] [--council claude,vibe] [--no-notify]
+orchestra retry RUN [TASK ...]                 ponów niezakończone zadania zakończonego przebiegu na jego gałęzi
+orchestra eval plan.json --worker A --worker B [--repeat 3] [--holdout CMD]   porównaj workery na tym samym planie
+orchestra clean [--apply] [--force] [--min-age 3600]   usuń pozostałe worktree i gałęzie orchestra/* (domyślnie dry run)
 orchestra roles [--set planner=AGENT] [--model AGENT=MODEL]   kto pełni które role (z fallbackiem)
 orchestra init-plan [plan.json]                szablon do ręcznego podziału zadań
 orchestra watch [--repo .]                     podgląd przebiegów na żywo (tylko odczyt)
@@ -191,6 +201,8 @@ orchestra-mcp                                  serwer MCP (stdio)
 orch [KATALOG] [--client auto|claude|vibe|opencode|codex|none] [--agents a,b] [--no-watch]   klient + TUI w jednym oknie
 scripts/go.sh "cel" [--claude] [--plan-only]   plan i wykonanie jednym poleceniem, bez Claude Code
 ```
+
+`orchestra retry RUN [TASK ...]` ponawia niezakończone zadania zakończonego przebiegu na jego gałęzi integracyjnej (ukończone zadania są już tam scalone); narzędzie MCP `retry_run` robi to samo z klienta. `orchestra eval plan.json --worker A --worker B --repeat 3 --holdout CMD` uruchamia ten sam plan z każdym workerem `--repeat` razy i wypisuje wskaźnik przejść, holdout, liczbę prób, tokeny, koszt i czas. `orchestra clean` to dry run, który wypisuje pozostałe `.orchestra/worktrees` i gałęzie `orchestra/*`, a `orchestra clean --apply` je usuwa (świeże, z niezacommitowanymi zmianami, niescalone i aktualnie wybrane są zachowane, chyba że podasz `--force`).
 
 ## Struktura
 
@@ -234,8 +246,8 @@ Stack: [Model Context Protocol](https://modelcontextprotocol.io) (FastMCP), [Age
 ## Ograniczenia i pomysły
 
 - Workery `run_plan` nie mają podpiętego MCP, więc nie konsultują się w trakcie pracy (wymagałoby przejścia z `cmd -p` na sesje ACP).
-- Anulowanie przebiegu zostawia worktree do posprzątania: `git worktree prune`, a gałęzie `orchestra/*` usuń po scaleniu.
-- Brak ponawiania pojedynczego zadania z TUI (na razie wskazówka i ponowienie przez Claude'a).
+- Anulowanie przebiegu zostawia worktree do posprzątania: `orchestra clean` pokazuje, co by usunął (dry run), `orchestra clean --apply` usuwa pozostałe worktree i gałęzie `orchestra/*`, a ręczne usunięcie scalonych gałęzi `orchestra/*` nadal działa.
+- Brak ponawiania pojedynczego zadania z TUI (na razie wskazówka i ponowienie przez Claude'a). Poza TUI jest `orchestra retry RUN [TASK ...]` i narzędzie MCP `retry_run`.
 - Koszt w USD liczony z cennika modeli, sandbox Docker dla trybu YOLO, kontynuacja pracy w tym samym worktree po uwagach recenzenta.
 
 Uruchamianie niezmodyfikowanego `claude` na własnym koncie jest zgodne z dokumentacją Anthropic według autora, ale regulamin się zmienia, więc sprawdź aktualny przed użyciem w produkcji.
