@@ -28,3 +28,14 @@ def test_polish_bullets_sit_in_the_safeguards_section():
     end = pl.index("\n## ", start + 5)
     section = pl[start:end]
     assert all(t in section for t in TOKENS)
+
+
+ROADMAP_TOKENS = ["orchestra clean --apply", "orchestra retry RUN", "retry_run", "--council claude,vibe",
+                  "orchestra eval", "--holdout", "--repeat", "escaped_worktree", "protected_modified",
+                  "ORCHESTRA_NOTIFY=0", "rate_limited", "--no-notify"]
+
+
+def test_roadmap_features_documented_in_both_languages():
+    for name in ("README.md", "README.pl.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert [t for t in ROADMAP_TOKENS if t not in text] == [], name
