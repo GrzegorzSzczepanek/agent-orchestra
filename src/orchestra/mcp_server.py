@@ -141,6 +141,33 @@ def build_server(config: Config | None = None, repo: str | Path | None = None) -
         return out
 
     @mcp.tool
+    async def retry_run(run_id: str, task_ids: list[str] | None = None, worker: str = "") -> dict[str, Any]:
+        """Retries the unfinished tasks of a finished run_plan run in the background and returns a new run_id.
+
+        Rebuilds the plan from the run_start event: task_ids limits the retry to the given tasks (default: all
+        tasks whose status is not done), dependencies on done tasks are dropped. The new run builds on the
+        previous run's integration branch (the finished tasks are already merged there). Returns the same shape
+        as run_plan; on a RetryError (unknown run, task already done, missing plan, integration branch gone)
+        returns {'error': 'retry_error', 'message': ...}.
+        """
+        if (blocked := budget_block()) is not None:
+            return blocked
+        cfg.reload_overrides(default_repo)  # roles and models chosen in the TUI
+        from .retry import RetryError, retry_plan
+        try:
+            plan, base = retry_plan(store, default_repo, run_id, task_ids)
+        except RetryError as exc:
+            return {"error": "retry_error", "message": str(exc)}
+        opts = RunOptions(base=base, escalate=False, worker=worker)
+        sched = Scheduler(cfg, default_repo, store, opts)
+        runs[sched.run_id] = (sched, asyncio.create_task(sched.run(plan)))
+        out: dict[str, Any] = {"run_id": sched.run_id, "tasks": [t.id for t in plan.tasks], "order": plan.order(),
+                               "base": base, "next": "call run_status(run_id, wait_s=60) until finished=true"}
+        if (message := RUNNING.stale_message()):
+            out["warning"] = message
+        return out
+
+    @mcp.tool
     async def run_status(run_id: str, wait_s: float = 0) -> dict[str, Any]:
         """State of a run_plan run. With wait_s > 0 waits (up to 120 s) for it to finish, then returns the state.
 

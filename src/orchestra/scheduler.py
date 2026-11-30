@@ -52,6 +52,7 @@ class RunOptions:
     integration_test_cmd: str = ""  # full tests after each merge; on failure the merge is reverted; empty disables
     rate_limit_retries: int = 3  # waits with exponential backoff before a rate_limited attempt counts as a failure
     rate_limit_backoff_s: float = 30.0  # first wait; each next wait is 2x longer
+    base: str = "HEAD"  # base of the integration worktree; a retry run passes the previous integration branch
 
     def __post_init__(self) -> None:
         self.parallel = max(1, min(3, int(self.parallel)))
@@ -435,11 +436,12 @@ class Scheduler:
     # --- whole plan ---
     async def run(self, plan: Plan) -> RunReport:
         self._plan = plan
-        self._integ = await create_worktree(self.repo, name=f"run-{self.run_id}", base="HEAD")
+        self._integ = await create_worktree(self.repo, name=f"run-{self.run_id}", base=self.opt.base)
         self._log("run_start", {"goal": plan.goal, "tasks": len(plan.tasks), "parallel": self.opt.parallel,
                                 "integration_branch": self._integ.branch,
                                 "plan": [{"id": t.id, "difficulty": t.difficulty, "depends_on": t.depends_on,
-                                          "description": t.description[:120]} for t in plan.tasks]})
+                                          "description": t.description[:120]} for t in plan.tasks],
+                                "tasks_full": [t.model_dump() for t in plan.tasks]})
         if self.opt.integration_test_cmd.strip():
             bad = await self._integration_check()
             if bad:  # the base is already red: every merge would be reverted, so do not start
