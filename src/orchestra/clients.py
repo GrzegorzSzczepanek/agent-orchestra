@@ -110,18 +110,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--detect", action="store_true", help="only print the selected client and exit")
     ap.add_argument("extra", nargs="*", help="arguments passed on to the client (after --)")
     args = ap.parse_args(argv)
+    ensure_node()
     try:
         client = detect_client(args.client)
     except (ValueError, FileNotFoundError) as exc:
         print(exc, file=sys.stderr)
         return 2
+    if (not args.client or args.client == "auto") and client not in (CLIENTS[0], NONE):
+        print(f"{CLIENTS[0]} not found in PATH or nvm, using {client}", file=sys.stderr)
     if args.detect:
         print(client)
         return 0
     if client == NONE:
-        print("No client (claude, opencode, codex) found in PATH.", file=sys.stderr)
+        print("No client (claude, vibe, opencode, codex) found in PATH.", file=sys.stderr)
         return 3
-    ensure_node()
     launch = build_launch(client, args.repo, args.config, skill_text(args.skill), args.extra)
     os.chdir(args.repo)
     os.execvpe(launch.argv[0], launch.argv, {**os.environ, **launch.env})

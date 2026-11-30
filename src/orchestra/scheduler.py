@@ -17,12 +17,12 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from graphlib import TopologicalSorter
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol, Sequence
 
 from .config import Config
 from .commandcode import fresh_tokens, summarize_frame
 from .delegate import DelegateResult, delegate
-from .plan import Plan, PlanTask
+from .plan import Plan, PlanTask, protected_paths
 from .store import EventStore
 from .ledger import budget_state, record_task
 from .worktree import GitError, Worktree, create_worktree, git, remove_worktree, run, safe_env
@@ -119,7 +119,8 @@ class RunReport:
         return "\n".join(lines)
 
 
-def build_prompt(task: PlanTask, feedback: str = "", previous_diff: str = "", escalated: bool = False) -> str:
+def build_prompt(task: PlanTask, feedback: str = "", previous_diff: str = "", escalated: bool = False,
+                 protected: Sequence[str] = ()) -> str:
     parts = [f"Task `{task.id}`:\n{task.description}"]
     if task.files:
         parts.append("Files to touch: " + ", ".join(task.files))
@@ -127,6 +128,8 @@ def build_prompt(task: PlanTask, feedback: str = "", previous_diff: str = "", es
     parts.append(f"The change is accepted only when this command passes: {task.test_cmd}")
     parts.append("Verify your work with that command only. Do not run the full test suite: other tasks may be unfinished and it wastes time.")
     parts.append("Work only inside the current directory. Keep the change minimal. Do not commit.")
+    if protected:
+        parts.append("Do not modify these files: " + ", ".join(protected))
     if escalated:
         parts.append("Previous cheaper attempts failed, you are the escalation. Fix the root cause.")
     if feedback:
@@ -197,7 +200,8 @@ class Scheduler:
                               timeout_s=self.opt.timeout_s, idle_timeout_s=self.opt.idle_timeout_s or None,
                               keep_worktree=True, cwd=task.cwd,
                               on_line=self._step_logger(task, worker),
-                              red_check=self.opt.red_check and task.expect_red)
+                              red_check=self.opt.red_check and task.expect_red,
+                              protected=protected_paths(task, self.repo))
 
     # --- control from the TUI via the message inbox ---
     def _hints(self, task_id: str) -> str:
@@ -327,7 +331,7 @@ class Scheduler:
             agent_cfg = self.config.agents.get(worker)
             model = (self.opt.model if worker == self._worker() and self.opt.model else
                      (agent_cfg.resolve_model() if agent_cfg is not None else ""))
-            prompt = build_prompt(task, feedback, prev_diff, escalated)
+            prompt = build_prompt(task, feedback, prev_diff, escalated, protected=protected_paths(task, self.repo))
             self._log("attempt_start", {"task_id": task.id, "attempt": self._attempt_no[task.id], "worker": worker,
                                         "model": model, "escalated": escalated, "prompt": prompt[:8000],
                                         "streams": bool(agent_cfg and agent_cfg.streams_output)})
