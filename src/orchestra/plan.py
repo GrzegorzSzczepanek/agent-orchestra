@@ -109,6 +109,37 @@ class Plan(BaseModel):
         return list(TopologicalSorter({t.id: set(t.depends_on) for t in self.tasks}).static_order())
 
 
+def protected_paths(task: PlanTask, repo: Path) -> list[str]:
+    """Sorted unique repo-relative posix paths the worker must not change.
+
+    All task.spec_files, plus every shlex token of task.test_cmd (with a '::...' suffix stripped) that is
+    an existing file inside the repo, resolved relative to repo/task.cwd, unless that path is listed in
+    task.files. Executables outside the repo are ignored. spec_files stay protected even when also in files.
+    """
+    repo = Path(repo).resolve()
+    workdir = (repo / task.cwd).resolve() if task.cwd else repo
+    files = set(task.files)
+    out = set(task.spec_files)
+    try:
+        tokens = shlex.split(task.test_cmd)
+    except ValueError:
+        tokens = []
+    for tok in tokens:
+        tok = tok.split("::", 1)[0]
+        if not tok:
+            continue
+        p = Path(tok)
+        candidate = p if p.is_absolute() else workdir / p
+        try:
+            rel = candidate.resolve().relative_to(repo)
+        except ValueError:
+            continue  # outside the repo
+        rel_posix = rel.as_posix()
+        if (repo / rel).is_file() and rel_posix not in files:
+            out.add(rel_posix)
+    return sorted(out)
+
+
 def plan_schema() -> dict[str, Any]:
     return Plan.model_json_schema()
 
