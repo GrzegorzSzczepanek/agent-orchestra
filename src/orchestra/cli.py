@@ -182,6 +182,21 @@ def build_parser() -> argparse.ArgumentParser:
     lb.add_argument("--set", type=float, default=None, metavar="USD",
                     help="start a new session with a USD limit (0 disables it)")
     lb.add_argument("--check", action="store_true", help="exit with code 3 when the budget is exceeded")
+
+    c = _add_command(sub, "clean", "remove leftover orchestra worktrees and branches",
+                     "Remove leftover local orchestra/* branches and their worktrees under .orchestra/worktrees.\n"
+                     "Dry run by default: prints what would be removed and what is kept (and why). Kept are:\n"
+                     "the checked out branch, worktrees outside .orchestra/worktrees, recent worktrees,\n"
+                     "worktrees with uncommitted changes and unmerged branches (--force overrides the last two).",
+                     "orchestra clean",
+                     "orchestra clean --repo ~/src/project --apply",
+                     "orchestra clean --apply --force --min-age 600")
+    _add_repo(c)
+    c.add_argument("--apply", action="store_true", help="actually remove (default: dry run only)")
+    c.add_argument("--force", action="store_true",
+                   help="also remove worktrees with uncommitted changes and unmerged branches")
+    c.add_argument("--min-age", type=int, default=3600, metavar="SECONDS",
+                   help="keep worktrees younger than this many seconds (default: 3600)")
     return ap
 
 
@@ -372,11 +387,29 @@ def cmd_ledger(args: argparse.Namespace) -> int:
             print("Session budget: not set (orchestra ledger budget --set USD).")
             return 0
         flag = "  EXCEEDED" if state.exceeded else ""
-        print(f"Session budget: {state.spent_usd:.4f} of {state.limit_usd:.2f} USD (estimate from prices in agents.toml){flag}")
+        if state.limit_usd <= 0:
+            print(f"Session budget: {state.spent_usd:.4f} USD spent, no limit (estimate from prices in agents.toml)")
+        else:
+            print(f"Session budget: {state.spent_usd:.4f} of {state.limit_usd:.2f} USD (estimate from prices in agents.toml){flag}")
         if state.unpriced_agents:
             print(f"Warning: no price in agents.toml for: {', '.join(state.unpriced_agents)} (counted as 0).")
         if args.ledger_cmd == "budget" and args.check and state.exceeded:
             return 3
+    return 0
+
+
+def cmd_clean(args: argparse.Namespace) -> int:
+    from .cleanup import clean
+
+    repo = Path(args.repo).resolve()
+    report = asyncio.run(clean(repo, apply=args.apply, force=args.force, min_age_s=args.min_age))
+    action = "removed" if args.apply else "would remove"
+    for branch in report.removed:
+        print(f"{action}: {branch}")
+    for branch, reason in report.kept.items():
+        print(f"kept: {branch} ({reason})")
+    if not args.apply and report.removed:
+        print("Dry run, nothing was removed. Pass --apply to remove them.")
     return 0
 
 
@@ -409,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     handlers = {"doctor": cmd_doctor, "plan": cmd_plan, "run": cmd_run, "watch": cmd_watch,
-                "roles": cmd_roles, "init-plan": cmd_init_plan, "ledger": cmd_ledger}
+                "roles": cmd_roles, "init-plan": cmd_init_plan, "ledger": cmd_ledger, "clean": cmd_clean}
     handler = handlers.get(args.command)
     if handler is None:  # pragma: no cover
         return 2
