@@ -97,6 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
                      "an integration branch. Workers only see committed changes (HEAD).",
                      "orchestra run plan.json",
                      "orchestra run plan.json --parallel 3 --rounds 1",
+                     "orchestra run plan.json --council claude,opencode",
                      'orchestra run plan.json --integration-test "python3 -m pytest -q" --no-escalate')
     r.add_argument("plan", help="plan JSON file")
     _add_config(r)
@@ -112,6 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help="kill a worker that prints nothing for this many seconds and retry, 0 disables (default: 180)")
     gates = r.add_argument_group("quality gates")
     gates.add_argument("--rounds", type=int, default=0, help="review rounds after green tests, 0 to 2 (default: 0)")
+    gates.add_argument("--council", default="", metavar="AGENT,AGENT",
+                       help="review council: these agents review every diff independently (replaces the single\n"
+                            "reviewer; --rounds 0 then means 1). Costs their quota. Example: --council claude,opencode")
+    gates.add_argument("--no-notify", action="store_true",
+                       help="no desktop notification at the end of the run (the CLI notifies by default)")
     gates.add_argument("--integration-test", default="", metavar="CMD",
                        help="full tests after every merge (a failing merge is reverted)")
     gates.add_argument("--no-red-check", action="store_true",
@@ -146,6 +152,11 @@ def build_parser() -> argparse.ArgumentParser:
                             help="kill a worker that prints nothing for this many seconds and retry, 0 disables (default: 180)")
     rt_gates = rt.add_argument_group("quality gates")
     rt_gates.add_argument("--rounds", type=int, default=0, help="review rounds after green tests, 0 to 2 (default: 0)")
+    rt_gates.add_argument("--council", default="", metavar="AGENT,AGENT",
+                          help="review council: these agents review every diff independently (replaces the single\n"
+                               "reviewer; --rounds 0 then means 1). Costs their quota. Example: --council claude,opencode")
+    rt_gates.add_argument("--no-notify", action="store_true",
+                          help="no desktop notification at the end of the run (the CLI notifies by default)")
     rt_gates.add_argument("--integration-test", default="", metavar="CMD",
                           help="full tests after every merge (a failing merge is reverted)")
     rt_gates.add_argument("--no-red-check", action="store_true",
@@ -158,6 +169,24 @@ def build_parser() -> argparse.ArgumentParser:
                            help="tokens per task, 0 disables the limit (default: 400000)")
     rt_limits.add_argument("--cost-budget", type=float, default=0.0,
                            help="USD per task, 0 disables the limit (default: 0)")
+
+    ev = _add_command(sub, "eval", "run a plan with different workers and compare them",
+                      "Run the same plan with every --worker `repeat` times (sequentially, always as the\n"
+                      "implementer, no escalation) and compare pass rate, holdout, attempts, tokens, cost and\n"
+                      "time. Prints a table and writes the rows as JSON to --out.",
+                      "orchestra eval plan.json --worker fake --repeat 3 --out eval.json",
+                      "orchestra eval plan.json --worker cheap --worker strong --holdout 'pytest -q' --out eval.json",
+                      "orchestra eval plan.json --worker fake --parallel 3 --repo ~/src/project")
+    ev.add_argument("plan", help="plan JSON file")
+    _add_config(ev)
+    _add_repo(ev)
+    ev.add_argument("--worker", action="append", required=True, metavar="AGENT",
+                    help="worker to evaluate (repeatable, required); 'fake' is the test worker")
+    ev.add_argument("--repeat", type=int, default=1, help="runs per worker (default: 1)")
+    ev.add_argument("--holdout", default="", metavar="CMD",
+                    help="hidden test command (without a shell) run on the integration branch after each run")
+    ev.add_argument("--out", default="eval.json", help="JSON file for the rows (default: %(default)s)")
+    ev.add_argument("--parallel", type=int, default=2, help="tasks at once, 1 to 3 (default: 2)")
 
     w = _add_command(sub, "watch", "live view of runs (read only)",
                      "Live, read only view of run_plan runs and delegations. Keys: n next run, q quit.",
@@ -267,17 +296,27 @@ def _execute_plan(args: argparse.Namespace, cfg, repo: Path, store, plan, base: 
     """Shared by `run` and `retry`: runs the plan and prints the report and its JSON path."""
     import json
 
-    from .agents_io import headless_ask, make_reviewer
+    from .agents_io import council_reviewer, headless_ask, make_reviewer
     from .scheduler import RunOptions, run_plan
 
+    council = [n.strip() for n in args.council.split(",") if n.strip()] if args.council else []
+    rounds = args.rounds if args.rounds > 0 or not council else 1  # a council reviews at least once
     opts = RunOptions(base=base, parallel=args.parallel, max_failures=args.max_failures,
                       escalate=not args.no_escalate,
                       token_budget=args.token_budget, cost_budget_usd=args.cost_budget,
-                      discussion_rounds=args.rounds, worker=args.worker, model=args.model, timeout_s=args.timeout,
+                      discussion_rounds=rounds, worker=args.worker, model=args.model, timeout_s=args.timeout,
                       idle_timeout_s=args.idle_timeout,
-                      integration_test_cmd=args.integration_test, red_check=not args.no_red_check)
-    reviewer = (make_reviewer(headless_ask(cfg, "reviewer", repo, store=store))
-                if opts.discussion_rounds else None)
+                      integration_test_cmd=args.integration_test, red_check=not args.no_red_check,
+                      notify=not args.no_notify)
+    try:
+        if council:
+            reviewer = council_reviewer(cfg, council, repo, store=store) if rounds else None
+        else:
+            reviewer = (make_reviewer(headless_ask(cfg, "reviewer", repo, store=store))
+                        if rounds else None)
+    except ValueError as exc:  # unknown or not installed council member: nothing is started
+        print(f"Council error: {exc}", file=sys.stderr)
+        return 2
     report = asyncio.run(run_plan(plan, cfg, repo, store, opts, reviewer=reviewer))
     print(report.render())
     out = Path(args.report) if args.report else repo / ".orchestra" / "runs" / f"{report.run_id}.json"
@@ -316,6 +355,34 @@ def cmd_retry(args: argparse.Namespace) -> int:
         return 1
     print(f"Retrying run {args.run} on top of {base}: {', '.join(t.id for t in plan.tasks)}")
     return _execute_plan(args, cfg, repo, store, plan, base=base)
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    import json
+    from dataclasses import asdict
+
+    from .evaluate import evaluate, format_rows
+    from .plan import Plan
+    from .scheduler import RunOptions
+    from .store import EventStore
+    from .worktree import ensure_local_exclude
+
+    repo = Path(args.repo).resolve()
+    ensure_local_exclude(repo)
+    cfg = load_config(args.config, repo=repo)
+    bad = [w for w in args.worker if w != "fake" and w not in cfg.agents]
+    if bad:
+        print(f"Unknown workers: {', '.join(bad)}. Agents: {', '.join(cfg.agents)} (or 'fake')", file=sys.stderr)
+        return 2
+    plan = Plan.model_validate_json(Path(args.plan).read_text(encoding="utf-8"))
+    store = EventStore(repo / ".orchestra" / "events.db")
+    rows = asyncio.run(evaluate(plan, cfg, repo, store, args.worker, repeat=args.repeat, holdout=args.holdout,
+                                options=RunOptions(parallel=args.parallel)))
+    print(format_rows(rows))
+    out = Path(args.out)
+    out.write_text(json.dumps([asdict(r) for r in rows], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Rows: {out.resolve()}")
+    return 0
 
 
 PLAN_TEMPLATE = {
@@ -505,8 +572,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-    handlers = {"doctor": cmd_doctor, "plan": cmd_plan, "run": cmd_run, "retry": cmd_retry, "watch": cmd_watch,
-                "roles": cmd_roles, "init-plan": cmd_init_plan, "ledger": cmd_ledger, "clean": cmd_clean}
+    handlers = {"doctor": cmd_doctor, "plan": cmd_plan, "run": cmd_run, "retry": cmd_retry, "eval": cmd_eval,
+                "watch": cmd_watch, "roles": cmd_roles, "init-plan": cmd_init_plan, "ledger": cmd_ledger,
+                "clean": cmd_clean}
     handler = handlers.get(args.command)
     if handler is None:  # pragma: no cover
         return 2
